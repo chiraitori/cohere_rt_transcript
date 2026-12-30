@@ -276,7 +276,7 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
                 const SizedBox(width: 8),
                 const Flexible(
                   child: Text(
-                    'EchoNano',
+                    'Ameano',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

@@ -42,7 +42,7 @@ class _FakeModelDownloadService extends ModelDownloadService {
 }
 
 void main() {
-  testWidgets('EchoNano renders 3 tabs and switches cleanly', (tester) async {
+  testWidgets('Ameano renders 3 tabs and switches cleanly', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -56,10 +56,10 @@ void main() {
       modelDownloads: _FakeModelDownloadService(),
     );
 
-    await tester.pumpWidget(EchoNanoApp(controller: controller));
+    await tester.pumpWidget(AmeanoApp(controller: controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('EchoNano'), findsOneWidget);
+    expect(find.text('Ameano'), findsOneWidget);
     expect(find.text('Ghi âm'), findsOneWidget);
     expect(find.text('Lịch sử'), findsOneWidget);
     expect(find.text('Cài đặt'), findsOneWidget);

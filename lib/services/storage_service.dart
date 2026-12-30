@@ -118,7 +118,7 @@ class HistoryDatabase {
   Future<Database> _database() async {
     if (_db != null) return _db!;
     final dbDir = await getDatabasesPath();
-    final dbPath = p.join(dbDir, 'echonano_history.db');
+    final dbPath = p.join(dbDir, 'ameano_history.db');
     _db = await openDatabase(
       dbPath,
       version: 1,

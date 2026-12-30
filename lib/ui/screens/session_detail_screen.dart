@@ -90,7 +90,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
       final ext = asSrt ? 'srt' : 'txt';
       final tempDir = await getTemporaryDirectory();
       final safeId = session.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
-      final file = File(p.join(tempDir.path, 'echonano_$safeId.$ext'));
+      final file = File(p.join(tempDir.path, 'ameano_$safeId.$ext'));
       await file.writeAsString(content);
 
       await SharePlus.instance.share(

@@ -7,9 +7,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>EchoNano</string>
+	<string>Ameano</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>EchoNano cần quyền truy cập micro để ghi âm và chuyển giọng nói thành văn bản theo thời gian thực.</string>
+	<string>Ameano cần quyền truy cập micro để ghi âm và chuyển giọng nói thành văn bản theo thời gian thực.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Cho phép kết nối tới máy chủ phiên âm tự host (vLLM / OpenAI-compatible) trong mạng nội bộ của bạn.</string>
 	<key>CFBundleExecutable</key>

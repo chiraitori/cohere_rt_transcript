@@ -11,19 +11,19 @@ void main() {
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
-  runApp(const EchoNanoApp());
+  runApp(const AmeanoApp());
 }
 
-class EchoNanoApp extends StatefulWidget {
-  const EchoNanoApp({super.key, this.controller});
+class AmeanoApp extends StatefulWidget {
+  const AmeanoApp({super.key, this.controller});
 
   final AppController? controller;
 
   @override
-  State<EchoNanoApp> createState() => _EchoNanoAppState();
+  State<AmeanoApp> createState() => _AmeanoAppState();
 }
 
-class _EchoNanoAppState extends State<EchoNanoApp> {
+class _AmeanoAppState extends State<AmeanoApp> {
   late final AppController _controller;
   late final bool _ownsController;
 
@@ -49,7 +49,7 @@ class _EchoNanoAppState extends State<EchoNanoApp> {
       listenable: _controller,
       builder: (context, _) {
         return MaterialApp(
-          title: 'EchoNano',
+          title: 'Ameano',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),

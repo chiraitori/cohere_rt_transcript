@@ -1,4 +1,4 @@
-name: Build & Test EchoNano
+name: Build & Test Ameano
 
 on:
   push:
@@ -74,13 +74,13 @@ jobs:
         run: flutter build apk --release --target-platform android-arm64
 
       - name: Rename APK artifact
-        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/EchoNano-android-arm64.apk
+        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/Ameano-android-arm64.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: echonano-android-arm64-apk
-          path: build/app/outputs/flutter-apk/EchoNano-android-arm64.apk
+          name: ameano-android-arm64-apk
+          path: build/app/outputs/flutter-apk/Ameano-android-arm64.apk
           retention-days: 14
 
   build-ios:
@@ -107,13 +107,13 @@ jobs:
           mkdir -p build/ios/ipa/Payload
           cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
           cd build/ios/ipa
-          zip -r -y EchoNano-ios-unsigned.ipa Payload
+          zip -r -y Ameano-ios-unsigned.ipa Payload
 
       - name: Upload iOS unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: echonano-ios-unsigned-ipa
-          path: build/ios/ipa/EchoNano-ios-unsigned.ipa
+          name: ameano-ios-unsigned-ipa
+          path: build/ios/ipa/Ameano-ios-unsigned.ipa
           retention-days: 14
 
   release:

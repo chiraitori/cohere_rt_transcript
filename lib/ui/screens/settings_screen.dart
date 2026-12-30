@@ -573,7 +573,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 20),
               Center(
                 child: Text(
-                  'EchoNano • Powered by Cohere Transcribe 2.0 Nano (Apache 2.0) & sherpa-onnx',
+                  'Ameano • Powered by Cohere Transcribe 2.0 Nano (Apache 2.0) & sherpa-onnx',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         fontSize: 11.5,

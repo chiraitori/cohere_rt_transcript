@@ -1,12 +1,12 @@
-# EchoNano — Real-Time Transcription (Cohere Transcribe 2.0 Nano)
+# Ameano — Real-Time Transcription (Cohere Transcribe 2.0 Nano)
 
-[![Build & Test EchoNano](https://github.com/chiraitori/cohere_rt_transcript/actions/workflows/build.yml/badge.svg)](https://github.com/chiraitori/cohere_rt_transcript/actions/workflows/build.yml)
+[![Build & Test Ameano](https://github.com/chiraitori/cohere_rt_transcript/actions/workflows/build.yml/badge.svg)](https://github.com/chiraitori/cohere_rt_transcript/actions/workflows/build.yml)
 
 Ứng dụng di động **Flutter (Android + iOS)** chuyển giọng nói thành văn bản theo thời gian thực với mô hình **Cohere Transcribe 2.0 Nano** (`cohere-transcribe-2.0-nano`, 450M tham số, Apache 2.0, hỗ trợ 14 ngôn ngữ bao gồm Tiếng Việt).
 
 ## Kiến trúc Hybrid
 
-Vì `cohere-transcribe-2.0-nano` gốc là mô hình offline ASR (giới hạn ~35 s mỗi lượt), EchoNano mô phỏng streaming thời gian thực bằng:
+Vì `cohere-transcribe-2.0-nano` gốc là mô hình offline ASR (giới hạn ~35 s mỗi lượt), Ameano mô phỏng streaming thời gian thực bằng:
 - Thu âm PCM 16 kHz mono qua `record`
 - **Adaptive Energy VAD + Pre-roll 300 ms + Sliding Window** (`lib/core/audio/vad_segmenter.dart`)
 - **LocalAgreement-2** ổn định từ ngữ theo thời gian thực (`lib/core/audio/local_agreement.dart`) — phần chữ đã xác nhận đứng yên, phần nháp cuối in nghiêng cho đến khi chốt câu
@@ -43,6 +43,6 @@ flutter build apk --debug --target-platform android-arm64
 
 Workflow [.github/workflows/build.yml](.github/workflows/build.yml) tự động chạy khi push lên `main`, tạo PR, tag `v*`, hoặc chạy thủ công qua `workflow_dispatch`:
 - **Analyze & Test** (`ubuntu-latest`): `flutter analyze` + `flutter test`
-- **Build Android APK** (`ubuntu-latest`): xuất artifact `echonano-android-arm64-apk` (`EchoNano-android-arm64.apk`)
-- **Build iOS IPA** (`macos-latest`): build `--no-codesign`, xuất artifact `echonano-ios-unsigned-ipa` (`EchoNano-ios-unsigned.ipa`, cài qua Sideloadly / AltStore / TrollStore)
+- **Build Android APK** (`ubuntu-latest`): xuất artifact `ameano-android-arm64-apk` (`Ameano-android-arm64.apk`)
+- **Build iOS IPA** (`macos-latest`): build `--no-codesign`, xuất artifact `ameano-ios-unsigned-ipa` (`Ameano-ios-unsigned.ipa`, cài qua Sideloadly / AltStore / TrollStore)
 - **GitHub Release**: push tag dạng `v1.0.0` để tự động phát hành cả APK và IPA vào trang Releases.
