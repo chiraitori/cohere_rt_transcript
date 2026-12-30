@@ -17,10 +17,12 @@ Vì `cohere-transcribe-2.0-nano` gốc là mô hình offline ASR (giới hạn ~
 
 ## Tính năng chính
 
+- **Vừa ghi âm vừa transcribe**: stream PCM 16 kHz mono thẳng ra tệp `.wav` (~1.9 MB/phút) song song với VAD/ASR, tự lưu kèm transcript trong SQLite v2; hỗ trợ **phát lại (tua)** và xuất `.wav` / `.txt` / `.srt`.
+- **Xiaomi Hyper Island (HyperOS 4 / Android 16–17 Live Updates)**: dùng Foreground Microphone Service + AOSP **Promoted Ongoing Notification** (`setRequestPromotedOngoing` + `setShortCriticalText`), hiển thị trực tiếp đồng hồ, phụ đề mới nhất và nút **Dừng** trên Hyper Island mà **không cần root hay APP_ID whitelist của Xiaomi**.
 - **Ghi âm trực tiếp**: chọn nhanh engine, 14 ngôn ngữ + `Auto`, chế độ `Clean` (lọc từ đệm) / `Verbatim`, hiển thị waveform thời gian thực, đồng hồ, số từ, độ trễ (ms) & RTF.
-- **Lịch sử cục bộ (SQLite)**: tự động lưu mọi phiên sau khi dừng ghi âm, tìm kiếm theo tiêu đề hoặc nội dung, vuốt xóa có **Hoàn tác**.
-- **Chi tiết & Xuất tệp**: đổi tên, sao chép từng đoạn hoặc toàn bộ, chia sẻ tệp `.txt` và phụ đề `.srt`.
-- **Cài đặt**: quản lý tải/xóa model On-device, số luồng CPU, ngưỡng VAD, khoảng nghỉ chốt câu, chu kỳ hop, giao diện Tối / Sáng / Hệ thống.
+- **Lịch sử cục bộ (SQLite)**: tự động lưu mọi phiên sau khi dừng ghi âm, tìm kiếm theo tiêu đề hoặc nội dung, vuốt xóa có **Hoàn tác** (giữ nguyên tệp `.wav` nếu bấm Hoàn tác).
+- **Chi tiết & Xuất tệp**: phát lại ghi âm, đổi tên, sao chép từng đoạn hoặc toàn bộ, chia sẻ tệp `.txt`, `.srt` và `.wav`.
+- **Cài đặt**: quản lý tải/xóa model On-device, bật/tắt lưu `.wav`, kiểm tra & mở quyền **Hyper Island / Live Updates**, số luồng CPU, API keys, chỉnh VAD/hop và giao diện Tối / Sáng / Hệ thống.
 
 ## Lưu ý
 

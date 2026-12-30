@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
@@ -11,11 +14,14 @@ import 'package:uuid/uuid.dart';
 import '../core/audio/local_agreement.dart';
 import '../core/audio/pcm_utils.dart';
 import '../core/audio/vad_segmenter.dart';
+import '../core/audio/wav_file_writer.dart';
+import '../core/export/transcript_formatter.dart';
 import '../engines/cohere_api_engine.dart';
 import '../engines/on_device_sherpa_engine.dart';
 import '../engines/openai_compatible_engine.dart';
 import '../engines/transcription_engine.dart';
 import '../models/app_models.dart';
+import 'hyper_island_service.dart';
 import 'model_download_service.dart';
 import 'storage_service.dart';
 
@@ -28,15 +34,21 @@ class AppController extends ChangeNotifier {
     SettingsStorage? settingsStorage,
     HistoryDatabase? historyDatabase,
     ModelDownloadService? modelDownloads,
+    HyperIslandService? hyperIsland,
   })  : _settingsStorage = settingsStorage ?? SettingsStorage(),
         _historyDb = historyDatabase ?? HistoryDatabase(),
         modelDownloads = modelDownloads ?? ModelDownloadService() {
     this.modelDownloads.addListener(_onModelDownloadChanged);
+    _hyperIsland = hyperIsland ??
+        HyperIslandService(
+          onStopRequested: () => unawaited(stopRecording()),
+        );
   }
 
   final SettingsStorage _settingsStorage;
   final HistoryDatabase _historyDb;
   final ModelDownloadService modelDownloads;
+  late final HyperIslandService _hyperIsland;
   final AudioRecorder _recorder = AudioRecorder();
   final Uuid _uuid = const Uuid();
 
@@ -50,6 +62,9 @@ class AppController extends ChangeNotifier {
 
   AppSettings _settings = const AppSettings();
   AppSettings get settings => _settings;
+
+  HyperIslandCapabilities _islandCapabilities = const HyperIslandCapabilities();
+  HyperIslandCapabilities get islandCapabilities => _islandCapabilities;
 
   String _cohereApiKey = '';
   String get cohereApiKey => _cohereApiKey;
@@ -94,6 +109,9 @@ class AppController extends ChangeNotifier {
   String? _lastSavedSessionId;
   String? get lastSavedSessionId => _lastSavedSessionId;
 
+  String? _activeAudioPath;
+  String? get activeAudioPath => _activeAudioPath;
+
   bool _initialized = false;
   bool get initialized => _initialized;
 
@@ -103,6 +121,8 @@ class AppController extends ChangeNotifier {
   DateTime? _sessionStartTime;
   int _activeUtteranceStartMs = 0;
   int _activeUtteranceEndMs = 0;
+  WavFileWriter? _wavWriter;
+  Future<void> _wavWriteQueue = Future<void>.value();
 
   // Decode queue ensures strictly single in-flight inference while coalescing
   // stale partial snapshots and preserving every final utterance flush.
@@ -148,9 +168,19 @@ class AppController extends ChangeNotifier {
     await Future.wait([
       modelDownloads.checkInstalledStatus(),
       refreshHistory(),
+      refreshIslandCapabilities(),
     ]);
     _initialized = true;
     notifyListeners();
+  }
+
+  Future<void> refreshIslandCapabilities() async {
+    _islandCapabilities = await _hyperIsland.getCapabilities();
+    notifyListeners();
+  }
+
+  Future<void> openIslandPermissionSettings() async {
+    await _hyperIsland.openPromotionSettings();
   }
 
   void _onModelDownloadChanged() {
@@ -221,6 +251,7 @@ class AppController extends ChangeNotifier {
     _lastLatencyMs = null;
     _lastRtf = null;
     _lastSavedSessionId = null;
+    _activeAudioPath = null;
     _statusError = null;
     waveformLevels.value = List<double>.filled(36, 0.06);
     notifyListeners();
@@ -260,12 +291,18 @@ class AppController extends ChangeNotifier {
       return;
     }
 
+    if (Platform.isAndroid && _settings.enableHyperIsland) {
+      // Request non-blocking notification permission so Hyper Island / FGS can show.
+      unawaited(Permission.notification.request());
+    }
+
     _phase = LiveRecordingPhase.warmingUp;
     _segments.clear();
     _liveCommitted = '';
     _livePartial = '';
     _elapsedMs = 0;
-    _lastSavedSessionId = null;
+    _lastSavedSessionId = _uuid.v4();
+    _activeAudioPath = null;
     _pcmAccumulator.reset();
     _vad.reset();
     _agreement.reset();
@@ -281,6 +318,17 @@ class AppController extends ChangeNotifier {
         );
       }
 
+      if (_settings.saveAudioRecording) {
+        final supportDir = await getApplicationSupportDirectory();
+        final audioPath = p.join(
+          supportDir.path,
+          'recordings',
+          'ameano_${_lastSavedSessionId!}.wav',
+        );
+        _wavWriter = await WavFileWriter.open(audioPath);
+        _wavWriteQueue = Future<void>.value();
+      }
+
       const config = RecordConfig(
         encoder: AudioEncoder.pcm16bits,
         sampleRate: PcmUtils.targetSampleRate,
@@ -294,11 +342,31 @@ class AppController extends ChangeNotifier {
       _sessionStartTime = DateTime.now();
       _phase = LiveRecordingPhase.listening;
 
+      if (_settings.enableHyperIsland) {
+        unawaited(
+          _hyperIsland.start(
+            startTime: _sessionStartTime!,
+            chipText: '● 00:00',
+            title: 'Ameano • Đang ghi âm',
+            preview: 'Đang lắng nghe và chuyển giọng nói thành văn bản…',
+          ),
+        );
+      }
+
       _elapsedTimer?.cancel();
       _elapsedTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
         if (_sessionStartTime != null && _phase == LiveRecordingPhase.listening) {
           _elapsedMs = DateTime.now().difference(_sessionStartTime!).inMilliseconds;
           notifyListeners();
+          if (_settings.enableHyperIsland) {
+            unawaited(
+              _hyperIsland.update(
+                chipText: '● ${TranscriptFormatter.formatDuration(_elapsedMs)}',
+                title: 'Ameano • Đang ghi âm',
+                preview: _islandPreviewText(),
+              ),
+            );
+          }
         }
       });
 
@@ -311,6 +379,9 @@ class AppController extends ChangeNotifier {
       );
       notifyListeners();
     } catch (e) {
+      await _wavWriter?.abort();
+      _wavWriter = null;
+      await _hyperIsland.stop();
       _phase = LiveRecordingPhase.idle;
       _statusError = 'Không thể bắt đầu phiên âm: $e';
       notifyListeners();
@@ -331,6 +402,17 @@ class AppController extends ChangeNotifier {
     }
     notifyListeners();
 
+    if (_settings.enableHyperIsland) {
+      unawaited(
+        _hyperIsland.update(
+          chipText: 'Đang chốt',
+          title: 'Ameano • Đang hoàn tất…',
+          preview: _islandPreviewText(),
+          force: true,
+        ),
+      );
+    }
+
     await _audioSub?.cancel();
     _audioSub = null;
     try {
@@ -338,6 +420,18 @@ class AppController extends ChangeNotifier {
         await _recorder.stop();
       }
     } catch (_) {}
+
+    // Drain queued disk writes and finalize the RIFF/WAVE header.
+    final writer = _wavWriter;
+    _wavWriter = null;
+    if (writer != null) {
+      try {
+        await _wavWriteQueue;
+        _activeAudioPath = await writer.close();
+      } catch (_) {
+        await writer.abort();
+      }
+    }
 
     _isSpeaking = false;
     waveformLevels.value = List<double>.filled(36, 0.06);
@@ -376,21 +470,38 @@ class AppController extends ChangeNotifier {
       _livePartial = '';
     }
 
-    await _autoSaveCurrentSession();
+    final saved = await _autoSaveCurrentSession();
+
+    if (_settings.enableHyperIsland) {
+      if (saved) {
+        unawaited(
+          _hyperIsland.finish(
+            chipText: 'Đã lưu',
+            title: 'Ameano • Đã lưu bản ghi',
+            preview: _islandPreviewText(
+              fallback: 'Đã lưu tệp ghi âm (${TranscriptFormatter.formatDuration(_elapsedMs)}).',
+            ),
+          ),
+        );
+      } else {
+        unawaited(_hyperIsland.stop());
+      }
+    }
 
     _phase = LiveRecordingPhase.idle;
     notifyListeners();
   }
 
   Future<void> saveCurrentSessionManually() async {
-    if (_segments.isEmpty) return;
+    if (_segments.isEmpty && _activeAudioPath == null) return;
     await _autoSaveCurrentSession();
     notifyListeners();
   }
 
-  Future<void> _autoSaveCurrentSession() async {
-    final text = _segments.map((s) => s.text.trim()).where((t) => t.isNotEmpty).join('\n');
-    if (text.isEmpty) return;
+  Future<bool> _autoSaveCurrentSession() async {
+    final text =
+        _segments.map((s) => s.text.trim()).where((t) => t.isNotEmpty).join('\n');
+    if (text.isEmpty && _activeAudioPath == null) return false;
 
     final now = _sessionStartTime ?? DateTime.now();
     final title = _deriveSessionTitle(text, now);
@@ -407,11 +518,20 @@ class AppController extends ChangeNotifier {
       language: _settings.effectiveLanguageCode,
       transcriptMode: _settings.transcriptMode,
       fullText: text,
+      audioPath: _activeAudioPath,
       segments: List<TranscriptSegment>.from(_segments),
     );
 
     await _historyDb.upsertSession(session);
     await refreshHistory();
+    return true;
+  }
+
+  String _islandPreviewText({String fallback = 'Đang lắng nghe…'}) {
+    final text = fullLiveText.replaceAll('\n', ' ').trim();
+    if (text.isEmpty) return fallback;
+    if (text.length <= 160) return text;
+    return '…${text.substring(text.length - 159)}';
   }
 
   String _deriveSessionTitle(String fullText, DateTime createdAt) {
@@ -421,10 +541,17 @@ class AppController extends ChangeNotifier {
       final snippet = words.take(7).join(' ');
       return words.length > 7 ? '$snippet…' : snippet;
     }
-    return 'Phiên ghi âm ${DateFormat('dd/MM HH:mm').format(createdAt)}';
+    return 'Bản ghi âm ${DateFormat('dd/MM HH:mm').format(createdAt)}';
   }
 
   void _onPcmChunk(Uint8List chunk) {
+    final writer = _wavWriter;
+    if (writer != null && chunk.isNotEmpty) {
+      // Copy chunk bytes before async queue so stream buffer reuse can't mutate data.
+      final copy = Uint8List.fromList(chunk);
+      _wavWriteQueue = _wavWriteQueue.then((_) => writer.appendPcm16(copy));
+    }
+
     final samples = _pcmAccumulator.push(chunk);
     if (samples.isEmpty) return;
 
@@ -537,6 +664,17 @@ class AppController extends ChangeNotifier {
       }
       _statusError = null;
       notifyListeners();
+      if (_settings.enableHyperIsland &&
+          _phase == LiveRecordingPhase.listening) {
+        unawaited(
+          _hyperIsland.update(
+            chipText: '● ${TranscriptFormatter.formatDuration(_elapsedMs)}',
+            title: 'Ameano • Đang ghi âm',
+            preview: _islandPreviewText(),
+            force: true,
+          ),
+        );
+      }
     } on EngineException catch (e) {
       _statusError = e.message;
       notifyListeners();
@@ -617,9 +755,28 @@ class AppController extends ChangeNotifier {
     await refreshHistory();
   }
 
-  Future<void> deleteSession(String id) async {
+  Future<void> deleteSession(String id, {bool deleteAudioFile = true}) async {
+    final existing = await _historyDb.getSessionWithSegments(id);
     await _historyDb.deleteSession(id);
+    if (deleteAudioFile && existing?.audioPath != null) {
+      try {
+        final file = File(existing!.audioPath!);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
+    }
     await refreshHistory();
+  }
+
+  Future<void> deleteAudioFile(String? path) async {
+    if (path == null) return;
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
   }
 
   Future<void> restoreSession(TranscriptSession session) async {
@@ -636,6 +793,8 @@ class AppController extends ChangeNotifier {
     modelDownloads.removeListener(_onModelDownloadChanged);
     _elapsedTimer?.cancel();
     _audioSub?.cancel();
+    unawaited(_wavWriter?.abort() ?? Future<void>.value());
+    unawaited(_hyperIsland.stop());
     _recorder.dispose();
     unawaited(_disposeActiveEngine());
     unawaited(_historyDb.close());

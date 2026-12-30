@@ -160,6 +160,7 @@ class TranscriptSession {
     required this.language,
     required this.transcriptMode,
     required this.fullText,
+    this.audioPath,
     this.segments = const [],
   });
 
@@ -172,7 +173,10 @@ class TranscriptSession {
   final String language;
   final TranscriptMode transcriptMode;
   final String fullText;
+  final String? audioPath;
   final List<TranscriptSegment> segments;
+
+  bool get hasAudio => audioPath != null && audioPath!.trim().isNotEmpty;
 
   int get wordCount {
     final trimmed = fullText.trim();
@@ -183,6 +187,7 @@ class TranscriptSession {
   TranscriptSession copyWith({
     String? title,
     String? fullText,
+    String? audioPath,
     List<TranscriptSegment>? segments,
     int? durationMs,
   }) {
@@ -196,6 +201,7 @@ class TranscriptSession {
       language: language,
       transcriptMode: transcriptMode,
       fullText: fullText ?? this.fullText,
+      audioPath: audioPath ?? this.audioPath,
       segments: segments ?? this.segments,
     );
   }
@@ -210,6 +216,7 @@ class TranscriptSession {
         'language': language,
         'transcript_mode': transcriptMode.id,
         'full_text': fullText,
+        'audio_path': audioPath,
       };
 
   factory TranscriptSession.fromDbMap(
@@ -226,6 +233,7 @@ class TranscriptSession {
       language: map['language'] as String? ?? 'vi',
       transcriptMode: TranscriptMode.fromId(map['transcript_mode'] as String?),
       fullText: map['full_text'] as String? ?? '',
+      audioPath: map['audio_path'] as String?,
       segments: segments,
     );
   }
@@ -245,6 +253,8 @@ class AppSettings {
     this.vadThreshold = 0.018,
     this.endpointSilenceMs = 750,
     this.hopIntervalMs = 1200,
+    this.saveAudioRecording = true,
+    this.enableHyperIsland = true,
     this.themeMode = ThemeMode.dark,
   });
 
@@ -259,6 +269,8 @@ class AppSettings {
   final double vadThreshold;
   final int endpointSilenceMs;
   final int hopIntervalMs;
+  final bool saveAudioRecording;
+  final bool enableHyperIsland;
   final ThemeMode themeMode;
 
   /// Effective language sent to the active engine.
@@ -300,6 +312,8 @@ class AppSettings {
     double? vadThreshold,
     int? endpointSilenceMs,
     int? hopIntervalMs,
+    bool? saveAudioRecording,
+    bool? enableHyperIsland,
     ThemeMode? themeMode,
   }) {
     return AppSettings(
@@ -315,6 +329,8 @@ class AppSettings {
       vadThreshold: vadThreshold ?? this.vadThreshold,
       endpointSilenceMs: endpointSilenceMs ?? this.endpointSilenceMs,
       hopIntervalMs: hopIntervalMs ?? this.hopIntervalMs,
+      saveAudioRecording: saveAudioRecording ?? this.saveAudioRecording,
+      enableHyperIsland: enableHyperIsland ?? this.enableHyperIsland,
       themeMode: themeMode ?? this.themeMode,
     );
   }

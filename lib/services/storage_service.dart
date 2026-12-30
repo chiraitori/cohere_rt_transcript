@@ -23,6 +23,8 @@ class SettingsStorage {
   static const _kVadThreshold = 'vad_threshold';
   static const _kEndpointSilenceMs = 'endpoint_silence_ms';
   static const _kHopIntervalMs = 'hop_interval_ms';
+  static const _kSaveAudioRecording = 'save_audio_recording';
+  static const _kEnableHyperIsland = 'enable_hyper_island';
   static const _kThemeMode = 'theme_mode';
 
   static const _kCohereApiKey = 'cohere_api_key';
@@ -53,6 +55,8 @@ class SettingsStorage {
       vadThreshold: prefs.getDouble(_kVadThreshold) ?? 0.018,
       endpointSilenceMs: prefs.getInt(_kEndpointSilenceMs) ?? 750,
       hopIntervalMs: prefs.getInt(_kHopIntervalMs) ?? 1200,
+      saveAudioRecording: prefs.getBool(_kSaveAudioRecording) ?? true,
+      enableHyperIsland: prefs.getBool(_kEnableHyperIsland) ?? true,
       themeMode: themeMode,
     );
   }
@@ -73,6 +77,8 @@ class SettingsStorage {
     await prefs.setDouble(_kVadThreshold, settings.vadThreshold);
     await prefs.setInt(_kEndpointSilenceMs, settings.endpointSilenceMs);
     await prefs.setInt(_kHopIntervalMs, settings.hopIntervalMs);
+    await prefs.setBool(_kSaveAudioRecording, settings.saveAudioRecording);
+    await prefs.setBool(_kEnableHyperIsland, settings.enableHyperIsland);
     await prefs.setString(_kThemeMode, settings.themeMode.name);
   }
 
@@ -121,7 +127,7 @@ class HistoryDatabase {
     final dbPath = p.join(dbDir, 'ameano_history.db');
     _db = await openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -136,7 +142,8 @@ class HistoryDatabase {
             model_name TEXT NOT NULL,
             language TEXT NOT NULL,
             transcript_mode TEXT NOT NULL,
-            full_text TEXT NOT NULL
+            full_text TEXT NOT NULL,
+            audio_path TEXT
           )
         ''');
         await db.execute('''
@@ -158,6 +165,11 @@ class HistoryDatabase {
         await db.execute(
           'CREATE INDEX idx_segments_session_id ON segments(session_id, sort_order)',
         );
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute('ALTER TABLE sessions ADD COLUMN audio_path TEXT');
+        }
       },
     );
     return _db!;

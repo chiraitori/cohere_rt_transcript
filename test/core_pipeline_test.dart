@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:cohere_rt_transcript/core/audio/local_agreement.dart';
 import 'package:cohere_rt_transcript/core/audio/pcm_utils.dart';
 import 'package:cohere_rt_transcript/core/audio/vad_segmenter.dart';
+import 'package:cohere_rt_transcript/core/audio/wav_file_writer.dart';
 import 'package:cohere_rt_transcript/core/export/transcript_formatter.dart';
 import 'package:cohere_rt_transcript/engines/cohere_api_engine.dart';
 import 'package:cohere_rt_transcript/engines/openai_compatible_engine.dart';
@@ -55,6 +57,33 @@ void main() {
       expect(header.getUint16(22, Endian.little), 1);
       expect(header.getUint16(34, Endian.little), 16);
       expect(header.getUint32(40, Endian.little), 8);
+    });
+
+    test('WavFileWriter streams odd chunks and patches RIFF/data sizes', () async {
+      final tmpDir = await Directory.systemTemp.createTemp('ameano_wav_test_');
+      try {
+        final target = '${tmpDir.path}/sample.wav';
+        final writer = await WavFileWriter.open(target, sampleRate: 16000);
+        await writer.appendPcm16(Uint8List.fromList([1, 0, 2]));
+        await writer.appendPcm16(Uint8List.fromList([0, 3, 0]));
+        final savedPath = await writer.close();
+
+        expect(savedPath, target);
+        final bytes = await File(target).readAsBytes();
+        expect(bytes.length, 44 + 6);
+        final header = ByteData.sublistView(bytes);
+        expect(ascii.decode(bytes.sublist(0, 4)), 'RIFF');
+        expect(header.getUint32(4, Endian.little), 36 + 6);
+        expect(header.getUint32(40, Endian.little), 6);
+
+        // Empty recording removes placeholder file automatically.
+        final emptyTarget = '${tmpDir.path}/empty.wav';
+        final emptyWriter = await WavFileWriter.open(emptyTarget);
+        expect(await emptyWriter.close(), isNull);
+        expect(await File(emptyTarget).exists(), isFalse);
+      } finally {
+        await tmpDir.delete(recursive: true);
+      }
     });
   });
 

@@ -492,7 +492,98 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               const SizedBox(height: 18),
 
-              // 5. Real-time VAD tuning & Theme
+              // 5. Simultaneous WAV recording & Xiaomi HyperOS 4 Hyper Island
+              const _SectionHeader('Ghi âm & Hyper Island (HyperOS 4)'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Lưu tệp ghi âm (.wav)'),
+                        subtitle: const Text(
+                          'Ghi âm 16 kHz mono song song khi transcribe (~1.9 MB/phút). Phát lại & xuất WAV trong Lịch sử.',
+                        ),
+                        value: settings.saveAudioRecording,
+                        onChanged: (v) => ctrl.updateSettings(
+                          settings.copyWith(saveAudioRecording: v),
+                        ),
+                      ),
+                      const Divider(height: 20),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Xiaomi Hyper Island / Live Updates'),
+                        subtitle: Text(
+                          'Hiển thị đồng hồ & phụ đề trực tiếp trên viên thuốc trạng thái kèm nút Dừng.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        value: settings.enableHyperIsland,
+                        onChanged: (v) => ctrl.updateSettings(
+                          settings.copyWith(enableHyperIsland: v),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              ctrl.islandCapabilities.displayLabel,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          _StatusPill(
+                            text: ctrl.islandCapabilities.canPostPromoted
+                                ? 'Đã cấp quyền'
+                                : ctrl.islandCapabilities.supportsLiveUpdates
+                                    ? 'Chưa bật quyền'
+                                    : 'Nền chuẩn',
+                            color: ctrl.islandCapabilities.canPostPromoted
+                                ? AppTheme.mintAccent
+                                : ctrl.islandCapabilities.supportsLiveUpdates
+                                    ? AppTheme.amberWarn
+                                    : scheme.secondary,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: ctrl.openIslandPermissionSettings,
+                            icon: const Icon(Icons.notifications_active_outlined,
+                                size: 18),
+                            label: const Text('Quyền Live Updates'),
+                          ),
+                          TextButton.icon(
+                            onPressed: ctrl.refreshIslandCapabilities,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Kiểm tra lại'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Trên HyperOS 4 (Android 17), Ameano dùng AOSP Promoted Ongoing nên hiện trực tiếp trên Hyper Island không cần root. Nút "Quyền Live Updates" sẽ mở cài đặt Focus/Live Updates của hệ thống.',
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 18),
+
+              // 6. Real-time VAD tuning & Theme
               const _SectionHeader('Tùy chỉnh Real-time & Giao diện'),
               Card(
                 child: Padding(

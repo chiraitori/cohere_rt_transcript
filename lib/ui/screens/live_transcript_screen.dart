@@ -332,6 +332,15 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
                           },
                         ),
                         const SizedBox(width: 8),
+                        if (ctrl.settings.saveAudioRecording) ...[
+                          _InfoBadge(
+                            icon: isListening
+                                ? Icons.fiber_manual_record_rounded
+                                : Icons.audio_file_outlined,
+                            text: isListening ? 'REC · WAV' : 'Lưu WAV',
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         if (ctrl.lastLatencyMs != null)
                           _InfoBadge(
                             icon: Icons.bolt_rounded,

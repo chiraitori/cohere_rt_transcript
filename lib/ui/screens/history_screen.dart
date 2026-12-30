@@ -28,9 +28,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _handleDelete(TranscriptSession session) async {
     final full = await widget.controller.loadSessionDetail(session.id) ?? session;
-    await widget.controller.deleteSession(session.id);
+    await widget.controller.deleteSession(session.id, deleteAudioFile: false);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = messenger.showSnackBar(
       SnackBar(
         content: Text('Đã xóa "${session.title}".'),
         action: SnackBarAction(
@@ -39,6 +40,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ),
       ),
     );
+    final reason = await controller.closed;
+    if (reason != SnackBarClosedReason.action) {
+      await widget.controller.deleteAudioFile(full.audioPath);
+    }
   }
 
   @override
@@ -238,6 +243,7 @@ class _SessionCard extends StatelessWidget {
                   _MiniTag(text: session.engineType.shortLabel),
                   _MiniTag(text: session.language.toUpperCase()),
                   _MiniTag(text: session.transcriptMode.label),
+                  if (session.hasAudio) const _MiniTag(text: 'WAV'),
                   Text(
                     '$dateText · ${session.wordCount} từ',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
