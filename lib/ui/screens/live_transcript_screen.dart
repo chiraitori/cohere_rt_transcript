@@ -406,9 +406,16 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
                     ctrl.initialized)
                   _SetupBanner(
                     engineType: ctrl.settings.engineType,
-                    downloadState: ctrl.modelDownloads.state,
-                    onDownload: ctrl.modelDownloads.downloadModel,
-                    onCancelDownload: ctrl.modelDownloads.cancelDownload,
+                    variant: ctrl.settings.onDeviceModelVariant,
+                    downloadState: ctrl.modelDownloads.stateFor(
+                      ctrl.settings.onDeviceModelVariant,
+                    ),
+                    onDownload: () => ctrl.modelDownloads.downloadModel(
+                      variant: ctrl.settings.onDeviceModelVariant,
+                    ),
+                    onCancelDownload: () => ctrl.modelDownloads.cancelDownload(
+                      variant: ctrl.settings.onDeviceModelVariant,
+                    ),
                     onOpenSettings: widget.onOpenSettings,
                   ),
 
@@ -743,6 +750,7 @@ class _ErrorBanner extends StatelessWidget {
 class _SetupBanner extends StatelessWidget {
   const _SetupBanner({
     required this.engineType,
+    required this.variant,
     required this.downloadState,
     required this.onDownload,
     required this.onCancelDownload,
@@ -750,6 +758,7 @@ class _SetupBanner extends StatelessWidget {
   });
 
   final TranscriptionEngineType engineType;
+  final OnDeviceModelVariant variant;
   final ModelDownloadState downloadState;
   final VoidCallback onDownload;
   final VoidCallback onCancelDownload;
@@ -759,6 +768,7 @@ class _SetupBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDownloading = downloadState.isBusy;
+    final pack = ModelDownloadService.packFor(variant);
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -794,7 +804,7 @@ class _SetupBanner extends StatelessWidget {
                                     ModelDownloadStatus.verifying
                                 ? 'Đang kiểm tra SHA-256: ${downloadState.currentFile}'
                                 : 'Đang tải ${downloadState.currentFile}…')
-                            : 'Cần tải model On-device (~458 MiB)',
+                            : 'Cần tải ${variant.chipLabel} (~${pack.sizeSummary})',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
@@ -816,7 +826,7 @@ class _SetupBanner extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        '${(downloadState.bytesDownloaded / (1024 * 1024)).toStringAsFixed(1)} / ${(downloadState.totalBytes / (1024 * 1024)).toStringAsFixed(1)} MiB'
+                        '${ModelDownloadService.formatBytes(downloadState.bytesDownloaded)} / ${ModelDownloadService.formatBytes(downloadState.totalBytes)}'
                         '${downloadState.speedBytesPerSec > 0 ? ' · ${(downloadState.speedBytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s' : ''}',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               fontFeatures: const [FontFeature.tabularFigures()],

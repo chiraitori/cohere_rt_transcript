@@ -41,7 +41,10 @@ class _FakeHistoryDatabase extends HistoryDatabase {
 
 class _FakeModelDownloadService extends ModelDownloadService {
   @override
-  Future<void> checkInstalledStatus() async {}
+  Future<void> checkInstalledStatus({OnDeviceModelVariant? variant}) async {}
+
+  @override
+  Future<void> checkAllInstalledStatus() async {}
 }
 
 class _FakeHyperIslandService extends HyperIslandService {
@@ -118,7 +121,7 @@ void main() {
   }
 
   testWidgets(
-      'Ameano renders 3 tabs, Qualcomm info, and Hyper Island settings cleanly',
+      'Ameano renders 3 tabs, Qualcomm info, Nano/Full 2B switcher, and Hyper Island settings cleanly',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -154,10 +157,21 @@ void main() {
     expect(find.textContaining('Qualcomm Snapdragon SM8750'), findsOneWidget);
     expect(find.text('CPU (KleidiAI int4) · 6 luồng'), findsOneWidget);
 
-    // Compact 360x640 check.
-    await tester.tap(find.text('Ghi âm'));
+    // Switch to Full 2B (int8) model variant for Snapdragon 8 Elite.
+    await tester.tap(find.text('Full 2B (2.0 GiB)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cohere Transcribe 2.0 Full (int8 · 2B)'), findsOneWidget);
+    expect(find.text('CPU (int8 · 2B) · 6 luồng'), findsOneWidget);
+    expect(find.textContaining('sakurasui/cohere-transcribe-2.0-sherpa-onnx-int8'), findsOneWidget);
+
+    // Compact 360x640 check with Full 2B active.
     tester.view.physicalSize = const Size(360, 640);
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Ghi âm'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Full 2B (2.0 GiB)'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     controller.dispose();

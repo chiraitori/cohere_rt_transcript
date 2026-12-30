@@ -42,6 +42,45 @@ enum OnDeviceProvider {
   }
 }
 
+/// Downloadable on-device `sherpa-onnx` model variants for Cohere Transcribe 2.0.
+enum OnDeviceModelVariant {
+  nanoInt4(
+    'nano_int4',
+    'Nano (458 MiB)',
+    'Cohere Transcribe 2.0 Nano (int4)',
+    'cohere-transcribe-2.0-nano (int4)',
+    'Nhanh, nhẹ máy (~0.9 GB RAM) — hợp ghi âm liên tục',
+  ),
+  fullInt8(
+    'full_int8',
+    'Full 2B (2.0 GiB)',
+    'Cohere Transcribe 2.0 Full (int8 · 2B)',
+    'cohere-transcribe-2.0 (int8)',
+    'Chính xác nhất, ít ảo giác tiếng ồn (~2.5 GB RAM) — hợp Snapdragon 8 Elite / RAM 12 GB+',
+  );
+
+  const OnDeviceModelVariant(
+    this.id,
+    this.chipLabel,
+    this.displayName,
+    this.modelName,
+    this.description,
+  );
+
+  final String id;
+  final String chipLabel;
+  final String displayName;
+  final String modelName;
+  final String description;
+
+  static OnDeviceModelVariant fromId(String? id) {
+    return OnDeviceModelVariant.values.firstWhere(
+      (v) => v.id == id,
+      orElse: () => OnDeviceModelVariant.nanoInt4,
+    );
+  }
+}
+
 /// Output mode supported natively by Cohere Transcribe 2.0 & 2.0 Nano.
 enum TranscriptMode {
   clean('clean', 'Clean', 'Lọc từ đệm (ừm, à, lặp từ)'),
@@ -274,6 +313,7 @@ class AppSettings {
     this.numThreads = 4,
     this.autoTuneThreads = true,
     this.onDeviceProvider = OnDeviceProvider.auto,
+    this.onDeviceModelVariant = OnDeviceModelVariant.nanoInt4,
     this.vadThreshold = 0.018,
     this.endpointSilenceMs = 750,
     this.hopIntervalMs = 1200,
@@ -292,6 +332,7 @@ class AppSettings {
   final int numThreads;
   final bool autoTuneThreads;
   final OnDeviceProvider onDeviceProvider;
+  final OnDeviceModelVariant onDeviceModelVariant;
   final double vadThreshold;
   final int endpointSilenceMs;
   final int hopIntervalMs;
@@ -318,7 +359,7 @@ class AppSettings {
   }
 
   String get activeModelName => switch (engineType) {
-        TranscriptionEngineType.onDevice => 'cohere-transcribe-2.0-nano (int4)',
+        TranscriptionEngineType.onDevice => onDeviceModelVariant.modelName,
         TranscriptionEngineType.cohereApi => cohereModel,
         TranscriptionEngineType.selfHosted =>
           selfHostedModel.trim().isEmpty
@@ -337,6 +378,7 @@ class AppSettings {
     int? numThreads,
     bool? autoTuneThreads,
     OnDeviceProvider? onDeviceProvider,
+    OnDeviceModelVariant? onDeviceModelVariant,
     double? vadThreshold,
     int? endpointSilenceMs,
     int? hopIntervalMs,
@@ -356,6 +398,7 @@ class AppSettings {
       numThreads: numThreads ?? this.numThreads,
       autoTuneThreads: autoTuneThreads ?? this.autoTuneThreads,
       onDeviceProvider: onDeviceProvider ?? this.onDeviceProvider,
+      onDeviceModelVariant: onDeviceModelVariant ?? this.onDeviceModelVariant,
       vadThreshold: vadThreshold ?? this.vadThreshold,
       endpointSilenceMs: endpointSilenceMs ?? this.endpointSilenceMs,
       hopIntervalMs: hopIntervalMs ?? this.hopIntervalMs,

@@ -86,7 +86,9 @@ class AppController extends ChangeNotifier {
   String get activeRuntimeSummary {
     final providerLabel = _activeOnDeviceProvider == 'nnapi'
         ? 'NNAPI'
-        : 'CPU (KleidiAI int4)';
+        : _settings.onDeviceModelVariant == OnDeviceModelVariant.fullInt8
+            ? 'CPU (int8 · 2B)'
+            : 'CPU (KleidiAI int4)';
     return '$providerLabel · $effectiveOnDeviceThreads luồng';
   }
 
@@ -159,7 +161,7 @@ class AppController extends ChangeNotifier {
   bool get isEngineReady {
     switch (_settings.engineType) {
       case TranscriptionEngineType.onDevice:
-        return modelDownloads.state.isReady;
+        return modelDownloads.isReadyFor(_settings.onDeviceModelVariant);
       case TranscriptionEngineType.cohereApi:
         return _cohereApiKey.trim().isNotEmpty;
       case TranscriptionEngineType.selfHosted:
@@ -189,9 +191,10 @@ class AppController extends ChangeNotifier {
     _settings = await _settingsStorage.loadSettings();
     _cohereApiKey = await _settingsStorage.loadCohereApiKey();
     _selfHostedApiKey = await _settingsStorage.loadSelfHostedApiKey();
+    modelDownloads.setActiveVariant(_settings.onDeviceModelVariant);
     _syncVadConfig();
     await Future.wait([
-      modelDownloads.checkInstalledStatus(),
+      modelDownloads.checkAllInstalledStatus(),
       refreshHistory(),
       refreshIslandCapabilities(),
       refreshDeviceInfo(),
@@ -225,11 +228,13 @@ class AppController extends ChangeNotifier {
         next.numThreads != _settings.numThreads ||
         next.autoTuneThreads != _settings.autoTuneThreads ||
         next.onDeviceProvider != _settings.onDeviceProvider ||
+        next.onDeviceModelVariant != _settings.onDeviceModelVariant ||
         next.cohereModel != _settings.cohereModel ||
         next.selfHostedBaseUrl != _settings.selfHostedBaseUrl ||
         next.selfHostedModel != _settings.selfHostedModel;
 
     _settings = next;
+    modelDownloads.setActiveVariant(next.onDeviceModelVariant);
     _activeOnDeviceProvider =
         OnDeviceSherpaEngine.resolveProviderName(next.onDeviceProvider);
     _providerFallbackNote = null;
@@ -802,16 +807,19 @@ class AppController extends ChangeNotifier {
     final TranscriptionEngine next;
     switch (_settings.engineType) {
       case TranscriptionEngineType.onDevice:
-        final paths = await modelDownloads.getReadyModelPaths();
+        final paths = await modelDownloads.getReadyModelPaths(
+          variant: _settings.onDeviceModelVariant,
+        );
         if (paths == null) {
-          throw const EngineException(
-            'Không tìm thấy đủ 5 tệp model ONNX. Hãy tải lại trong Cài đặt.',
+          throw EngineException(
+            'Chưa tải đủ 5 tệp cho ${_settings.onDeviceModelVariant.displayName}. Hãy tải lại trong Cài đặt.',
           );
         }
         next = OnDeviceSherpaEngine(
           modelPaths: paths,
           numThreads: effectiveOnDeviceThreads,
           provider: _settings.onDeviceProvider,
+          modelName: _settings.activeModelName,
         );
       case TranscriptionEngineType.cohereApi:
         next = CohereApiEngine(

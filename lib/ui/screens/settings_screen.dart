@@ -94,13 +94,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _confirmDeleteModel() async {
+  Future<void> _confirmDeleteModel(OnDeviceModelVariant variant) async {
+    final pack = ModelDownloadService.packFor(variant);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Xóa model On-device?'),
-        content: const Text(
-          'Hành động này sẽ giải phóng khoảng 458 MiB dung lượng. Bạn có thể tải lại bất cứ lúc nào.',
+        title: Text('Xóa ${variant.displayName}?'),
+        content: Text(
+          'Hành động này sẽ giải phóng khoảng ${pack.sizeSummary} dung lượng. Bạn có thể tải lại bất cứ lúc nào.',
         ),
         actions: [
           TextButton(
@@ -119,7 +120,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (confirmed == true) {
-      await widget.controller.modelDownloads.deleteModel();
+      await widget.controller.modelDownloads.deleteModel(variant: variant);
     }
   }
 
@@ -133,7 +134,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context, _) {
         _hydrateControllersIfNeeded();
         final settings = ctrl.settings;
-        final dl = ctrl.modelDownloads.state;
+        final activeVariant = settings.onDeviceModelVariant;
+        final activePack = ModelDownloadService.packFor(activeVariant);
+        final dl = ctrl.modelDownloads.stateFor(activeVariant);
+        final otherVariant = activeVariant == OnDeviceModelVariant.nanoInt4
+            ? OnDeviceModelVariant.fullInt8
+            : OnDeviceModelVariant.nanoInt4;
+        final otherReady = ctrl.modelDownloads.isReadyFor(otherVariant);
 
         return Scaffold(
           appBar: AppBar(
@@ -186,11 +193,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<OnDeviceModelVariant>(
+                          segments: const [
+                            ButtonSegment(
+                              value: OnDeviceModelVariant.nanoInt4,
+                              label: Text('Nano (458 MiB)'),
+                            ),
+                            ButtonSegment(
+                              value: OnDeviceModelVariant.fullInt8,
+                              label: Text('Full 2B (2.0 GiB)'),
+                            ),
+                          ],
+                          selected: {activeVariant},
+                          onSelectionChanged:
+                              ctrl.phase == LiveRecordingPhase.idle
+                                  ? (set) => ctrl.updateSettings(
+                                        settings.copyWith(
+                                          onDeviceModelVariant: set.first,
+                                        ),
+                                      )
+                                  : null,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       Row(
                         children: [
                           Expanded(
                             child: Text(
-                              'Cohere Transcribe 2.0 Nano (int4)',
+                              activeVariant.displayName,
                               style: Theme.of(context)
                                   .textTheme
                                   .titleMedium
@@ -213,9 +245,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Nguồn: ${ModelDownloadService.repoId}\nApache 2.0 • 5 tệp • 457.7 MiB • Kiểm tra SHA-256 tự động.',
+                        '${activeVariant.description}\n'
+                        'Nguồn: ${activePack.repoId}\n'
+                        'Apache 2.0 • 5 tệp • ${ModelDownloadService.formatBytes(activePack.totalBytes)} • Kiểm tra SHA-256 tự động.',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
+                      if (otherReady) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Bản ${otherVariant.chipLabel} cũng đã cài sẵn trên máy.',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: AppTheme.mintAccent,
+                                fontSize: 11.5,
+                              ),
+                        ),
+                      ],
+                      if (activeVariant == OnDeviceModelVariant.fullInt8) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          ctrl.deviceInfo.isQualcomm
+                              ? 'Khớp tốt với Snapdragon 8 Elite (6 luồng Oryon). Khi ghi âm họp dài nên chỉnh Hop ~1.8–2.5 s để máy mát hơn.'
+                              : 'Lưu ý: bản 2B cần ~2.5 GB RAM và 2.00 GiB dung lượng trống (khuyến nghị RAM 12 GB+).',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: ctrl.deviceInfo.isQualcomm
+                                    ? AppTheme.mintAccent
+                                    : AppTheme.amberWarn,
+                                fontSize: 11.5,
+                              ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       if (dl.isBusy) ...[
                         ClipRRect(
@@ -229,7 +287,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         Text(
                           dl.status == ModelDownloadStatus.verifying
                               ? 'Đang xác thực SHA-256: ${dl.currentFile}'
-                              : '${dl.currentFile}: ${(dl.bytesDownloaded / (1024 * 1024)).toStringAsFixed(1)} / ${(dl.totalBytes / (1024 * 1024)).toStringAsFixed(1)} MiB'
+                              : '${dl.currentFile}: ${ModelDownloadService.formatBytes(dl.bytesDownloaded)} / ${ModelDownloadService.formatBytes(dl.totalBytes)}'
                                   '${dl.speedBytesPerSec > 0 ? ' (${(dl.speedBytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s)' : ''}',
                           style:
                               Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -240,7 +298,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         const SizedBox(height: 10),
                         OutlinedButton.icon(
-                          onPressed: ctrl.modelDownloads.cancelDownload,
+                          onPressed: () => ctrl.modelDownloads
+                              .cancelDownload(variant: activeVariant),
                           icon: const Icon(Icons.close_rounded, size: 18),
                           label: const Text('Hủy tải'),
                         ),
@@ -262,22 +321,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           children: [
                             if (!dl.isReady)
                               FilledButton.icon(
-                                onPressed: ctrl.modelDownloads.downloadModel,
+                                onPressed: () => ctrl.modelDownloads
+                                    .downloadModel(variant: activeVariant),
                                 icon: const Icon(Icons.download_rounded,
                                     size: 18),
                                 label: Text(
                                   dl.bytesDownloaded > 0
-                                      ? 'Tiếp tục tải'
-                                      : 'Tải model (458 MiB)',
+                                      ? 'Tiếp tục tải (${ModelDownloadService.formatBytes(dl.bytesDownloaded)} / ${activePack.sizeSummary})'
+                                      : 'Tải model (${activePack.sizeSummary})',
                                 ),
                               ),
                             if (dl.isReady)
                               OutlinedButton.icon(
-                                onPressed: _confirmDeleteModel,
+                                onPressed: () =>
+                                    _confirmDeleteModel(activeVariant),
                                 icon: Icon(Icons.delete_outline_rounded,
                                     size: 18, color: scheme.error),
                                 label: Text(
-                                  'Xóa model',
+                                  'Xóa ${activeVariant.chipLabel}',
                                   style: TextStyle(color: scheme.error),
                                 ),
                               ),

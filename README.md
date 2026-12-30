@@ -11,7 +11,9 @@ Vì `cohere-transcribe-2.0-nano` gốc là mô hình offline ASR (giới hạn ~
 - **Adaptive Energy VAD + Pre-roll 300 ms + Sliding Window** (`lib/core/audio/vad_segmenter.dart`)
 - **LocalAgreement-2** ổn định từ ngữ theo thời gian thực (`lib/core/audio/local_agreement.dart`) — phần chữ đã xác nhận đứng yên, phần nháp cuối in nghiêng cho đến khi chốt câu
 - **3 backend linh hoạt**:
-  1. **On-device offline (`sherpa_onnx: ^2.0.4`)**: chạy trong **worker Isolate** riêng để không khựng UI; tải gói `douinc/cohere-transcribe-2.0-nano-sherpa-onnx-compact` (~458 MiB, 5 tệp, ghim commit `ce314e84b6375d25219ad377a70b16bfa87210be`), hỗ trợ resume HTTP Range và kiểm tra **SHA-256** trước khi kích hoạt.
+  1. **On-device offline (`sherpa_onnx: ^2.0.4`)**: chạy trong **worker Isolate** riêng để không khựng UI; hỗ trợ chọn và tải độc lập **2 gói model** có resume HTTP Range & kiểm tra **SHA-256** (streamed, không tốn RAM):
+     - **Nano 2.0 (int4 compact, mặc định)**: `douinc/cohere-transcribe-2.0-nano-sherpa-onnx-compact` (~458 MiB, 5 tệp, ghim commit `ce314e84b6375d25219ad377a70b16bfa87210be`, ~0.9 GB RAM).
+     - **Full 2.0 (int8 · 2B)**: `sakurasui/cohere-transcribe-2.0-sherpa-onnx-int8` (2.00 GiB / 2.15 GB, 5 tệp, ghim commit `547f4f99834883cb3ce964a83d538ea476f5ccfb`, ~2.5 GB RAM — hợp máy flagship như **POCO F8 Pro / Snapdragon 8 Elite, RAM 12 GB+**).
   2. **Cohere API v2**: `POST https://api.cohere.com/v2/audio/transcriptions` (lưu API key mã hóa trong Keystore/Keychain via `flutter_secure_storage`, tự giữ khoảng hop >= 3.2 s để tránh chạm giới hạn 20 RPM của trial key).
   3. **Self-hosted OpenAI-compatible**: kết nối vLLM (`CohereLabs/cohere-transcribe-2.0-nano-vllm`), SGLang-Omni hoặc FastAPI wrapper qua `/audio/transcriptions` kèm nút **Kiểm tra kết nối**.
 

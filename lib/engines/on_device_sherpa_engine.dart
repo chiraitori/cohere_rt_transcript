@@ -28,11 +28,15 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
     required this.modelPaths,
     this.numThreads = 4,
     this.provider = OnDeviceProvider.auto,
+    this.modelName = 'cohere-transcribe-2.0-nano (int4)',
   });
 
   final SherpaModelPaths modelPaths;
   final int numThreads;
   final OnDeviceProvider provider;
+
+  @override
+  final String modelName;
 
   /// Resolves user-facing provider choice to the exact sherpa-onnx provider string.
   static String resolveProviderName(OnDeviceProvider provider) {
@@ -54,6 +58,7 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
   String? _loadedLanguage;
   bool? _loadedUseItn;
   String? _loadedProvider;
+  String? _loadedEncoderPath;
   String _activeProvider = 'cpu';
   String? _fallbackReason;
 
@@ -62,9 +67,6 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
 
   @override
   TranscriptionEngineType get type => TranscriptionEngineType.onDevice;
-
-  @override
-  String get modelName => 'cohere-transcribe-2.0-nano (int4)';
 
   Future<void> _ensureStarted() async {
     if (_disposed) {
@@ -128,7 +130,8 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
     final targetProvider = resolveProviderName(provider);
     if (_loadedLanguage == effectiveLang &&
         _loadedUseItn == useItn &&
-        _loadedProvider == targetProvider) {
+        _loadedProvider == targetProvider &&
+        _loadedEncoderPath == modelPaths.encoderPath) {
       return;
     }
 
@@ -151,6 +154,7 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
     _loadedLanguage = effectiveLang;
     _loadedUseItn = useItn;
     _loadedProvider = targetProvider;
+    _loadedEncoderPath = modelPaths.encoderPath;
     _activeProvider = resp['activeProvider'] as String? ?? 'cpu';
     _fallbackReason = resp['fallbackReason'] as String?;
   }

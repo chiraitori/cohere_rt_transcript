@@ -14,6 +14,7 @@ import 'package:cohere_rt_transcript/engines/openai_compatible_engine.dart';
 import 'package:cohere_rt_transcript/engines/transcription_engine.dart';
 import 'package:cohere_rt_transcript/models/app_models.dart';
 import 'package:cohere_rt_transcript/services/hyper_island_service.dart';
+import 'package:cohere_rt_transcript/services/model_download_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -373,11 +374,36 @@ void main() {
       final updated = base.copyWith(
         autoTuneThreads: false,
         onDeviceProvider: OnDeviceProvider.nnapi,
+        onDeviceModelVariant: OnDeviceModelVariant.fullInt8,
         numThreads: 6,
       );
       expect(updated.autoTuneThreads, isFalse);
       expect(updated.onDeviceProvider, OnDeviceProvider.nnapi);
+      expect(updated.onDeviceModelVariant, OnDeviceModelVariant.fullInt8);
+      expect(updated.activeModelName, 'cohere-transcribe-2.0 (int8)');
       expect(updated.numThreads, 6);
+    });
+
+    test('ModelDownloadService pins valid Nano and Full 2B manifests', () {
+      final nano = ModelDownloadService.packFor(OnDeviceModelVariant.nanoInt4);
+      final full = ModelDownloadService.packFor(OnDeviceModelVariant.fullInt8);
+
+      expect(nano.files.length, 5);
+      expect(nano.totalBytes, 479945423);
+      expect(ModelDownloadService.formatBytes(nano.totalBytes), '457.7 MiB');
+
+      expect(full.files.length, 5);
+      expect(full.totalBytes, 2148168922);
+      expect(ModelDownloadService.formatBytes(full.totalBytes), '2.00 GiB');
+      for (final f in [...nano.files, ...full.files]) {
+        expect(f.sha256.length, 64);
+        expect(f.sizeBytes, greaterThan(0));
+      }
+      expect(
+        full.downloadUrlFor('encoder.onnx.data'),
+        'https://huggingface.co/sakurasui/cohere-transcribe-2.0-sherpa-onnx-int8/resolve/547f4f99834883cb3ce964a83d538ea476f5ccfb/encoder.onnx.data',
+      );
+      expect(nano.folderName, isNot(full.folderName));
     });
   });
 }
