@@ -1,5 +1,7 @@
 # EchoNano — Real-Time Transcription (Cohere Transcribe 2.0 Nano)
 
+[![Build & Test EchoNano](https://github.com/chiraitori/cohere_rt_transcript/actions/workflows/build.yml/badge.svg)](https://github.com/chiraitori/cohere_rt_transcript/actions/workflows/build.yml)
+
 Ứng dụng di động **Flutter (Android + iOS)** chuyển giọng nói thành văn bản theo thời gian thực với mô hình **Cohere Transcribe 2.0 Nano** (`cohere-transcribe-2.0-nano`, 450M tham số, Apache 2.0, hỗ trợ 14 ngôn ngữ bao gồm Tiếng Việt).
 
 ## Kiến trúc Hybrid
@@ -36,3 +38,11 @@ flutter test
 # Build Android APK (arm64)
 flutter build apk --debug --target-platform android-arm64
 ```
+
+## GitHub Actions (CI / Build)
+
+Workflow [.github/workflows/build.yml](.github/workflows/build.yml) tự động chạy khi push lên `main`, tạo PR, tag `v*`, hoặc chạy thủ công qua `workflow_dispatch`:
+- **Analyze & Test** (`ubuntu-latest`): `flutter analyze` + `flutter test`
+- **Build Android APK** (`ubuntu-latest`): xuất artifact `echonano-android-arm64-apk` (`EchoNano-android-arm64.apk`)
+- **Build iOS IPA** (`macos-latest`): build `--no-codesign`, xuất artifact `echonano-ios-unsigned-ipa` (`EchoNano-ios-unsigned.ipa`, cài qua Sideloadly / AltStore / TrollStore)
+- **GitHub Release**: push tag dạng `v1.0.0` để tự động phát hành cả APK và IPA vào trang Releases.
