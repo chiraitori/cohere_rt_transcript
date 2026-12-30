@@ -39,10 +39,13 @@ flutter test
 flutter build apk --debug --target-platform android-arm64
 ```
 
-## GitHub Actions (CI / Build)
+## CI / CD (GitHub Actions & Codemagic)
 
-Workflow [.github/workflows/build.yml](.github/workflows/build.yml) tự động chạy khi push lên `main`, tạo PR, tag `v*`, hoặc chạy thủ công qua `workflow_dispatch`:
-- **Analyze & Test** (`ubuntu-latest`): `flutter analyze` + `flutter test`
-- **Build Android APK** (`ubuntu-latest`): xuất artifact `ameano-android-arm64-apk` (`Ameano-android-arm64.apk`)
-- **Build iOS IPA** (`macos-latest`): build `--no-codesign`, xuất artifact `ameano-ios-unsigned-ipa` (`Ameano-ios-unsigned.ipa`, cài qua Sideloadly / AltStore / TrollStore)
-- **GitHub Release**: push tag dạng `v1.0.0` để tự động phát hành cả APK và IPA vào trang Releases.
+- **GitHub Actions** ([.github/workflows/build.yml](.github/workflows/build.yml)) — kiểm tra code & build **Android**:
+  - **Analyze & Test** (`ubuntu-latest`): `flutter analyze` + `flutter test`
+  - **Build Android APK** (`ubuntu-latest`): xuất artifact `ameano-android-arm64-apk` (`Ameano-android-arm64.apk`)
+  - **GitHub Release**: push tag dạng `v1.0.0` để tự động phát hành APK vào trang Releases.
+- **Codemagic** ([codemagic.yaml](codemagic.yaml)) — build **iOS**:
+  - Kết nối repo trên [codemagic.io](https://codemagic.io) và chọn project type `Flutter App (via codemagic.yaml)`.
+  - Workflow `ios-unsigned` chạy trên `mac_mini_m2` (Flutter `3.50.0`, Xcode mới nhất), xuất artifact `Ameano-ios-unsigned.ipa` (cài qua Sideloadly / AltStore / TrollStore).
+  - Nếu có Apple Developer account, thêm App Store Connect API key trong Codemagic để đổi sang `flutter build ipa` ký TestFlight/App Store.

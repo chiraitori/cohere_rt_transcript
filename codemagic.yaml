@@ -1,0 +1,43 @@
+workflows:
+  ios-unsigned:
+    name: Ameano iOS (unsigned IPA)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      flutter: 3.50.0
+      xcode: latest
+      cocoapods: default
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
+        - $HOME/Library/Caches/CocoaPods
+    triggering:
+      events:
+        - push
+        - tag
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+      tag_patterns:
+        - pattern: v*
+          include: true
+    scripts:
+      - name: Get Flutter packages
+        script: flutter pub get
+      - name: Analyze Dart code
+        script: flutter analyze
+      - name: Build iOS release (no code signing)
+        script: flutter build ios --release --no-codesign
+      - name: Package unsigned IPA
+        script: |
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r -y Ameano-ios-unsigned.ipa Payload
+    artifacts:
+      - build/ios/ipa/Ameano-ios-unsigned.ipa
+      - /tmp/xcodebuild_logs/*.log
+    # Để build bản ký TestFlight / App Store: thêm App Store Connect API key trong
+    # Codemagic Team settings, cấu hình `ios_signing` với bundle_identifier
+    # `com.coherert.cohereRtTranscript` và đổi lệnh build thành `flutter build ipa`.
