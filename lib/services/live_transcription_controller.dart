@@ -60,11 +60,35 @@ class AppController extends ChangeNotifier {
   final ValueNotifier<List<double>> waveformLevels =
       ValueNotifier<List<double>>(List<double>.filled(36, 0.06));
 
+  /// High-frequency elapsed timer notifier so the recording clock updates
+  /// without rebuilding the transcript ListView (preventing scroll hijack).
+  final ValueNotifier<int> elapsedMsNotifier = ValueNotifier<int>(0);
+
   AppSettings _settings = const AppSettings();
   AppSettings get settings => _settings;
 
   HyperIslandCapabilities _islandCapabilities = const HyperIslandCapabilities();
   HyperIslandCapabilities get islandCapabilities => _islandCapabilities;
+
+  DevicePerformanceInfo _deviceInfo = const DevicePerformanceInfo();
+  DevicePerformanceInfo get deviceInfo => _deviceInfo;
+
+  String _activeOnDeviceProvider = 'cpu';
+  String get activeOnDeviceProvider => _activeOnDeviceProvider;
+
+  String? _providerFallbackNote;
+  String? get providerFallbackNote => _providerFallbackNote;
+
+  int get effectiveOnDeviceThreads => _settings.autoTuneThreads
+      ? _deviceInfo.recommendedThreads.clamp(1, 8)
+      : _settings.numThreads.clamp(1, 8);
+
+  String get activeRuntimeSummary {
+    final providerLabel = _activeOnDeviceProvider == 'nnapi'
+        ? 'NNAPI'
+        : 'CPU (KleidiAI int4)';
+    return '$providerLabel · $effectiveOnDeviceThreads luồng';
+  }
 
   String _cohereApiKey = '';
   String get cohereApiKey => _cohereApiKey;
@@ -123,6 +147,7 @@ class AppController extends ChangeNotifier {
   int _activeUtteranceEndMs = 0;
   WavFileWriter? _wavWriter;
   Future<void> _wavWriteQueue = Future<void>.value();
+  Object? _wavWriteError;
 
   // Decode queue ensures strictly single in-flight inference while coalescing
   // stale partial snapshots and preserving every final utterance flush.
@@ -169,8 +194,16 @@ class AppController extends ChangeNotifier {
       modelDownloads.checkInstalledStatus(),
       refreshHistory(),
       refreshIslandCapabilities(),
+      refreshDeviceInfo(),
     ]);
     _initialized = true;
+    notifyListeners();
+  }
+
+  Future<void> refreshDeviceInfo() async {
+    _deviceInfo = await _hyperIsland.getDeviceInfo();
+    _activeOnDeviceProvider =
+        OnDeviceSherpaEngine.resolveProviderName(_settings.onDeviceProvider);
     notifyListeners();
   }
 
@@ -190,11 +223,16 @@ class AppController extends ChangeNotifier {
   Future<void> updateSettings(AppSettings next) async {
     final engineChanged = next.engineType != _settings.engineType ||
         next.numThreads != _settings.numThreads ||
+        next.autoTuneThreads != _settings.autoTuneThreads ||
+        next.onDeviceProvider != _settings.onDeviceProvider ||
         next.cohereModel != _settings.cohereModel ||
         next.selfHostedBaseUrl != _settings.selfHostedBaseUrl ||
         next.selfHostedModel != _settings.selfHostedModel;
 
     _settings = next;
+    _activeOnDeviceProvider =
+        OnDeviceSherpaEngine.resolveProviderName(next.onDeviceProvider);
+    _providerFallbackNote = null;
     _syncVadConfig();
     await _settingsStorage.saveSettings(next);
 
@@ -248,12 +286,41 @@ class AppController extends ChangeNotifier {
     _liveCommitted = '';
     _livePartial = '';
     _elapsedMs = 0;
+    elapsedMsNotifier.value = 0;
     _lastLatencyMs = null;
     _lastRtf = null;
     _lastSavedSessionId = null;
     _activeAudioPath = null;
     _statusError = null;
     waveformLevels.value = List<double>.filled(36, 0.06);
+    notifyListeners();
+  }
+
+  /// Seeds live state for widget regression tests (scroll lock, instant playback).
+  @visibleForTesting
+  void seedTestState({
+    LiveRecordingPhase? phase,
+    List<TranscriptSegment>? segments,
+    String? liveCommitted,
+    String? livePartial,
+    String? activeAudioPath,
+    String? lastSavedSessionId,
+    int? elapsedMs,
+  }) {
+    if (phase != null) _phase = phase;
+    if (segments != null) {
+      _segments
+        ..clear()
+        ..addAll(segments);
+    }
+    if (liveCommitted != null) _liveCommitted = liveCommitted;
+    if (livePartial != null) _livePartial = livePartial;
+    if (activeAudioPath != null) _activeAudioPath = activeAudioPath;
+    if (lastSavedSessionId != null) _lastSavedSessionId = lastSavedSessionId;
+    if (elapsedMs != null) {
+      _elapsedMs = elapsedMs;
+      elapsedMsNotifier.value = elapsedMs;
+    }
     notifyListeners();
   }
 
@@ -301,8 +368,10 @@ class AppController extends ChangeNotifier {
     _liveCommitted = '';
     _livePartial = '';
     _elapsedMs = 0;
+    elapsedMsNotifier.value = 0;
     _lastSavedSessionId = _uuid.v4();
     _activeAudioPath = null;
+    _wavWriteError = null;
     _pcmAccumulator.reset();
     _vad.reset();
     _agreement.reset();
@@ -316,6 +385,8 @@ class AppController extends ChangeNotifier {
           language: _settings.effectiveLanguageCode,
           mode: _settings.transcriptMode,
         );
+        _activeOnDeviceProvider = engine.activeProvider;
+        _providerFallbackNote = engine.fallbackReason;
       }
 
       if (_settings.saveAudioRecording) {
@@ -357,7 +428,8 @@ class AppController extends ChangeNotifier {
       _elapsedTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
         if (_sessionStartTime != null && _phase == LiveRecordingPhase.listening) {
           _elapsedMs = DateTime.now().difference(_sessionStartTime!).inMilliseconds;
-          notifyListeners();
+          // Update clock notifier only; avoid rebuilding transcript ListView at 5 Hz.
+          elapsedMsNotifier.value = _elapsedMs;
           if (_settings.enableHyperIsland) {
             unawaited(
               _hyperIsland.update(
@@ -399,6 +471,7 @@ class AppController extends ChangeNotifier {
     _elapsedTimer = null;
     if (_sessionStartTime != null) {
       _elapsedMs = DateTime.now().difference(_sessionStartTime!).inMilliseconds;
+      elapsedMsNotifier.value = _elapsedMs;
     }
     notifyListeners();
 
@@ -427,9 +500,23 @@ class AppController extends ChangeNotifier {
     if (writer != null) {
       try {
         await _wavWriteQueue;
-        _activeAudioPath = await writer.close();
-      } catch (_) {
+        final savedPath = await writer.close();
+        if (savedPath != null) {
+          final wavFile = File(savedPath);
+          if (await wavFile.exists() && await wavFile.length() > 44) {
+            _activeAudioPath = savedPath;
+          } else {
+            _activeAudioPath = null;
+            _statusError = 'Không lưu được dữ liệu âm thanh (.wav rỗng).';
+          }
+        }
+        if (_wavWriteError != null && _activeAudioPath == null) {
+          _statusError = 'Lỗi ghi tệp âm thanh (.wav): $_wavWriteError';
+        }
+      } catch (e) {
         await writer.abort();
+        _activeAudioPath = null;
+        _statusError = 'Không thể hoàn tất tệp ghi âm (.wav): $e';
       }
     }
 
@@ -549,7 +636,13 @@ class AppController extends ChangeNotifier {
     if (writer != null && chunk.isNotEmpty) {
       // Copy chunk bytes before async queue so stream buffer reuse can't mutate data.
       final copy = Uint8List.fromList(chunk);
-      _wavWriteQueue = _wavWriteQueue.then((_) => writer.appendPcm16(copy));
+      _wavWriteQueue = _wavWriteQueue.then((_) async {
+        try {
+          await writer.appendPcm16(copy);
+        } catch (e) {
+          _wavWriteError ??= e;
+        }
+      });
     }
 
     final samples = _pcmAccumulator.push(chunk);
@@ -633,6 +726,21 @@ class AppController extends ChangeNotifier {
       _activeUtteranceStartMs = event.startMs;
       _activeUtteranceEndMs = event.endMs;
 
+      // Adapt partial hop window on thermally throttled / slower devices so
+      // inference stays responsive without queuing stale audio snapshots.
+      if (_settings.engineType == TranscriptionEngineType.onDevice &&
+          result.latencyMs > 0) {
+        final baseHop = _settings.effectiveHopIntervalMs;
+        final adaptiveHop = result.latencyMs > baseHop
+            ? math.min(3000, math.max(baseHop, result.latencyMs + 250))
+            : baseHop;
+        _vad.updateConfig(
+          baseThreshold: _settings.vadThreshold,
+          endpointSilenceMs: _settings.endpointSilenceMs,
+          hopIntervalMs: adaptiveHop,
+        );
+      }
+
       if (event.kind == VadEventKind.partialWindow) {
         final update = _agreement.updatePartial(
           utteranceIndex: event.utteranceIndex,
@@ -702,7 +810,8 @@ class AppController extends ChangeNotifier {
         }
         next = OnDeviceSherpaEngine(
           modelPaths: paths,
-          numThreads: _settings.numThreads,
+          numThreads: effectiveOnDeviceThreads,
+          provider: _settings.onDeviceProvider,
         );
       case TranscriptionEngineType.cohereApi:
         next = CohereApiEngine(
@@ -799,6 +908,7 @@ class AppController extends ChangeNotifier {
     unawaited(_disposeActiveEngine());
     unawaited(_historyDb.close());
     waveformLevels.dispose();
+    elapsedMsNotifier.dispose();
     modelDownloads.dispose();
     super.dispose();
   }

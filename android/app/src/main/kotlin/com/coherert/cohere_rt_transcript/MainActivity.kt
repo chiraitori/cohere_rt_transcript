@@ -31,6 +31,10 @@ class MainActivity : FlutterActivity() {
                     result.success(HyperOsHelper.getCapabilities(this))
                 }
 
+                "getDeviceInfo" -> {
+                    result.success(HyperOsHelper.getDevicePerformanceInfo())
+                }
+
                 "start" -> {
                     val intent = Intent(this, RecordingIslandService::class.java).apply {
                         action = RecordingIslandService.ACTION_START

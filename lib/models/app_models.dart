@@ -20,6 +20,28 @@ enum TranscriptionEngineType {
   }
 }
 
+/// Execution provider selection for on-device `sherpa_onnx` inference.
+/// Prebuilt `sherpa_onnx_android_arm64-2.0.4` bundles Arm KleidiAI NEON
+/// DotProd/I8MM kernels (`cpu`) and Android `nnapi` (no Hexagon QNN libs).
+enum OnDeviceProvider {
+  auto('auto', 'Tự động (khuyên dùng)', 'KleidiAI int4 + tối ưu nhân hiệu năng'),
+  cpu('cpu', 'CPU (KleidiAI int4)', 'Ổn định nhất trên Qualcomm Snapdragon'),
+  nnapi('nnapi', 'NNAPI (thử nghiệm)', 'Tự về CPU nếu driver không hỗ trợ');
+
+  const OnDeviceProvider(this.id, this.label, this.description);
+
+  final String id;
+  final String label;
+  final String description;
+
+  static OnDeviceProvider fromId(String? id) {
+    return OnDeviceProvider.values.firstWhere(
+      (p) => p.id == id,
+      orElse: () => OnDeviceProvider.auto,
+    );
+  }
+}
+
 /// Output mode supported natively by Cohere Transcribe 2.0 & 2.0 Nano.
 enum TranscriptMode {
   clean('clean', 'Clean', 'Lọc từ đệm (ừm, à, lặp từ)'),
@@ -250,6 +272,8 @@ class AppSettings {
     this.selfHostedBaseUrl = '',
     this.selfHostedModel = 'cohere-transcribe-2.0-nano',
     this.numThreads = 4,
+    this.autoTuneThreads = true,
+    this.onDeviceProvider = OnDeviceProvider.auto,
     this.vadThreshold = 0.018,
     this.endpointSilenceMs = 750,
     this.hopIntervalMs = 1200,
@@ -266,6 +290,8 @@ class AppSettings {
   final String selfHostedBaseUrl;
   final String selfHostedModel;
   final int numThreads;
+  final bool autoTuneThreads;
+  final OnDeviceProvider onDeviceProvider;
   final double vadThreshold;
   final int endpointSilenceMs;
   final int hopIntervalMs;
@@ -309,6 +335,8 @@ class AppSettings {
     String? selfHostedBaseUrl,
     String? selfHostedModel,
     int? numThreads,
+    bool? autoTuneThreads,
+    OnDeviceProvider? onDeviceProvider,
     double? vadThreshold,
     int? endpointSilenceMs,
     int? hopIntervalMs,
@@ -326,6 +354,8 @@ class AppSettings {
       selfHostedBaseUrl: selfHostedBaseUrl ?? this.selfHostedBaseUrl,
       selfHostedModel: selfHostedModel ?? this.selfHostedModel,
       numThreads: numThreads ?? this.numThreads,
+      autoTuneThreads: autoTuneThreads ?? this.autoTuneThreads,
+      onDeviceProvider: onDeviceProvider ?? this.onDeviceProvider,
       vadThreshold: vadThreshold ?? this.vadThreshold,
       endpointSilenceMs: endpointSilenceMs ?? this.endpointSilenceMs,
       hopIntervalMs: hopIntervalMs ?? this.hopIntervalMs,

@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:audioplayers/audioplayers.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -12,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/export/transcript_formatter.dart';
 import '../../models/app_models.dart';
 import '../../services/live_transcription_controller.dart';
+import '../widgets/audio_player_card.dart';
 
 /// Detail view for a saved transcription session with inline audio playback,
 /// rename, copy, TXT/SRT/WAV export & share, and delete actions.
@@ -44,7 +44,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     final loaded = await widget.controller.loadSessionDetail(widget.sessionId);
     var hasFile = false;
     if (loaded?.audioPath != null && loaded!.audioPath!.isNotEmpty) {
-      hasFile = await File(loaded.audioPath!).exists();
+      final file = File(loaded.audioPath!);
+      hasFile = await file.exists() && await file.length() > 44;
     }
     if (!mounted) return;
     setState(() {
@@ -263,9 +264,36 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                   children: [
                     if (_audioExists && session.audioPath != null) ...[
-                      _AudioPlayerCard(
+                      AudioPlayerCard(
                         audioPath: session.audioPath!,
                         fallbackDurationMs: session.durationMs,
+                      ),
+                      const SizedBox(height: 14),
+                    ] else if (session.hasAudio) ...[
+                      Card(
+                        margin: EdgeInsets.zero,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 18,
+                                color: scheme.error,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Tệp âm thanh .wav không còn trên thiết bị hoặc bị rỗng.',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(color: scheme.error),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 14),
                     ],
@@ -372,149 +400,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                       ),
                   ],
                 ),
-    );
-  }
-}
-
-class _AudioPlayerCard extends StatefulWidget {
-  const _AudioPlayerCard({
-    required this.audioPath,
-    required this.fallbackDurationMs,
-  });
-
-  final String audioPath;
-  final int fallbackDurationMs;
-
-  @override
-  State<_AudioPlayerCard> createState() => _AudioPlayerCardState();
-}
-
-class _AudioPlayerCardState extends State<_AudioPlayerCard> {
-  final AudioPlayer _player = AudioPlayer();
-  StreamSubscription<PlayerState>? _stateSub;
-  StreamSubscription<Duration>? _posSub;
-  StreamSubscription<Duration>? _durSub;
-
-  bool _isPlaying = false;
-  Duration _position = Duration.zero;
-  Duration _duration = Duration.zero;
-
-  @override
-  void initState() {
-    super.initState();
-    _duration = Duration(milliseconds: widget.fallbackDurationMs);
-    _stateSub = _player.onPlayerStateChanged.listen((state) {
-      if (!mounted) return;
-      setState(() => _isPlaying = state == PlayerState.playing);
-    });
-    _posSub = _player.onPositionChanged.listen((pos) {
-      if (!mounted) return;
-      setState(() => _position = pos);
-    });
-    _durSub = _player.onDurationChanged.listen((dur) {
-      if (!mounted || dur.inMilliseconds <= 0) return;
-      setState(() => _duration = dur);
-    });
-    unawaited(_player.setSource(DeviceFileSource(widget.audioPath)));
-  }
-
-  @override
-  void dispose() {
-    unawaited(_stateSub?.cancel());
-    unawaited(_posSub?.cancel());
-    unawaited(_durSub?.cancel());
-    unawaited(_player.dispose());
-    super.dispose();
-  }
-
-  Future<void> _togglePlay() async {
-    try {
-      if (_isPlaying) {
-        await _player.pause();
-      } else {
-        if (_duration.inMilliseconds > 0 &&
-            _position.inMilliseconds >= _duration.inMilliseconds - 150) {
-          await _player.seek(Duration.zero);
-        }
-        await _player.play(DeviceFileSource(widget.audioPath));
-      }
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Không phát được tệp âm thanh: $e')),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final totalMs = _duration.inMilliseconds > 0 ? _duration.inMilliseconds : 1;
-    final clampedPosMs = _position.inMilliseconds.clamp(0, totalMs);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            FilledButton.tonal(
-              onPressed: _togglePlay,
-              style: FilledButton.styleFrom(
-                shape: const CircleBorder(),
-                minimumSize: const Size(44, 44),
-                padding: EdgeInsets.zero,
-              ),
-              child: Icon(
-                _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 26,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Slider(
-                    value: clampedPosMs.toDouble(),
-                    min: 0,
-                    max: totalMs.toDouble(),
-                    onChanged: (v) async {
-                      await _player.seek(Duration(milliseconds: v.round()));
-                    },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          TranscriptFormatter.formatDuration(clampedPosMs),
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.primary,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                        ),
-                        Text(
-                          TranscriptFormatter.formatDuration(totalMs),
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -7,13 +7,39 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import java.io.File
 
 /**
- * Probes Xiaomi HyperOS / Hyper Island and Android 16/17 Live Updates
- * (Promoted Ongoing Notifications) capabilities without relying on any
- * private Xiaomi SDK.
+ * Probes Xiaomi HyperOS / Hyper Island, Android 16/17 Live Updates
+ * (Promoted Ongoing Notifications), and SoC / CPU topology capabilities
+ * without relying on any private vendor SDK.
  */
 object HyperOsHelper {
+
+    private val qualcommTokens = listOf(
+        "qualcomm",
+        "qti",
+        "snapdragon",
+        "oryon",
+        "kona",
+        "lahaina",
+        "taro",
+        "kalama",
+        "pineapple",
+        "sun",
+        "canoe",
+        "crow",
+        "volcano",
+        "cliffs",
+        "bengal",
+        "holi",
+        "blair",
+        "lito",
+        "atoll",
+        "trinket",
+    )
+
+    private val qualcommModelRegex = Regex("""^(sm|sdm|msm|qcm|qcs)\d+""", RegexOption.IGNORE_CASE)
 
     private fun getSystemProperty(key: String): String {
         return try {
@@ -67,6 +93,111 @@ object HyperOsHelper {
             "canPostPromoted" to canPostPromotedNotifications(context),
             "notificationsEnabled" to notificationsEnabled,
         )
+    }
+
+    fun getDevicePerformanceInfo(): Map<String, Any> {
+        val socManufacturer = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Build.SOC_MANUFACTURER
+        } else {
+            ""
+        }).ifBlank { getSystemProperty("ro.soc.manufacturer") }.trim()
+
+        val platform = getSystemProperty("ro.board.platform").ifBlank { Build.HARDWARE.orEmpty() }.trim()
+
+        val socModel = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Build.SOC_MODEL
+        } else {
+            ""
+        }).ifBlank { getSystemProperty("ro.soc.model") }
+            .ifBlank { platform }
+            .trim()
+
+        val haystack = "$socManufacturer $socModel $platform ${Build.HARDWARE.orEmpty()}".lowercase()
+        val isQualcomm = qualcommTokens.any { haystack.contains(it) } ||
+            qualcommModelRegex.containsMatchIn(socModel) ||
+            qualcommModelRegex.containsMatchIn(platform)
+
+        val totalCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val coreMaxFreqsKhz = readCoreMaxFreqsKhz(totalCores)
+        val highestKhz = coreMaxFreqsKhz.maxOrNull() ?: 0L
+        val maxFreqMhz = (highestKhz / 1000L).toInt()
+        val perfCores = if (highestKhz > 0L) {
+            val threshold = (highestKhz * 0.72).toLong()
+            coreMaxFreqsKhz.count { it >= threshold }.coerceAtLeast(1)
+        } else {
+            (totalCores / 2).coerceIn(2, 4)
+        }
+
+        val cpuFeatures = readCpuFeatures()
+        val hasDotProd = cpuFeatures.contains("asimddp")
+        val hasI8mm = cpuFeatures.contains("i8mm")
+        val hasSme = cpuFeatures.contains("sme")
+
+        // Avoid spilling ONNX Runtime barrier synchronization onto slow LITTLE cores.
+        val recommendedThreads = when {
+            maxFreqMhz >= 2800 && perfCores >= 6 -> 6
+            perfCores >= 4 -> 4
+            else -> perfCores.coerceIn(2, 4)
+        }
+
+        return mapOf(
+            "socManufacturer" to socManufacturer,
+            "socModel" to socModel,
+            "platform" to platform,
+            "isQualcomm" to isQualcomm,
+            "totalCores" to totalCores,
+            "performanceCores" to perfCores,
+            "maxFreqMhz" to maxFreqMhz,
+            "hasDotProd" to hasDotProd,
+            "hasI8mm" to hasI8mm,
+            "hasSme" to hasSme,
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "supportsNnapi" to (Build.VERSION.SDK_INT >= 27),
+            "recommendedThreads" to recommendedThreads,
+            "recommendedProvider" to "cpu",
+        )
+    }
+
+    private fun readCoreMaxFreqsKhz(totalCores: Int): List<Long> {
+        val result = mutableListOf<Long>()
+        val scanLimit = totalCores.coerceIn(1, 16)
+        for (i in 0 until scanLimit) {
+            try {
+                val f = File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
+                if (f.canRead()) {
+                    val value = f.readText().trim().toLongOrNull()
+                    if (value != null && value > 0L) {
+                        result.add(value)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Ignore restricted sysfs entries on locked-down OEM builds.
+            }
+        }
+        return result
+    }
+
+    private fun readCpuFeatures(): Set<String> {
+        return try {
+            val file = File("/proc/cpuinfo")
+            if (!file.canRead()) return emptySet()
+            val features = mutableSetOf<String>()
+            file.forEachLine { line ->
+                if (line.startsWith("Features", ignoreCase = true)) {
+                    val idx = line.indexOf(':')
+                    if (idx >= 0) {
+                        line.substring(idx + 1)
+                            .trim()
+                            .split(Regex("""\s+"""))
+                            .filter { it.isNotEmpty() }
+                            .forEach { features.add(it.lowercase()) }
+                    }
+                }
+            }
+            features
+        } catch (_: Throwable) {
+            emptySet()
+        }
     }
 
     fun openPromotionSettings(context: Context): Boolean {

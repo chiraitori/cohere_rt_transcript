@@ -27,10 +27,21 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
   OnDeviceSherpaEngine({
     required this.modelPaths,
     this.numThreads = 4,
+    this.provider = OnDeviceProvider.auto,
   });
 
   final SherpaModelPaths modelPaths;
   final int numThreads;
+  final OnDeviceProvider provider;
+
+  /// Resolves user-facing provider choice to the exact sherpa-onnx provider string.
+  static String resolveProviderName(OnDeviceProvider provider) {
+    return switch (provider) {
+      OnDeviceProvider.auto => 'cpu',
+      OnDeviceProvider.cpu => 'cpu',
+      OnDeviceProvider.nnapi => 'nnapi',
+    };
+  }
 
   Isolate? _isolate;
   SendPort? _workerPort;
@@ -42,6 +53,12 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
 
   String? _loadedLanguage;
   bool? _loadedUseItn;
+  String? _loadedProvider;
+  String _activeProvider = 'cpu';
+  String? _fallbackReason;
+
+  String get activeProvider => _activeProvider;
+  String? get fallbackReason => _fallbackReason;
 
   @override
   TranscriptionEngineType get type => TranscriptionEngineType.onDevice;
@@ -108,7 +125,10 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
   }) async {
     final effectiveLang = language == 'auto' ? 'vi' : language;
     final useItn = mode == TranscriptMode.clean;
-    if (_loadedLanguage == effectiveLang && _loadedUseItn == useItn) {
+    final targetProvider = resolveProviderName(provider);
+    if (_loadedLanguage == effectiveLang &&
+        _loadedUseItn == useItn &&
+        _loadedProvider == targetProvider) {
       return;
     }
 
@@ -120,6 +140,7 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
       'language': effectiveLang,
       'useItn': useItn,
       'numThreads': numThreads.clamp(1, 8),
+      'provider': targetProvider,
     });
 
     if (resp['ok'] != true) {
@@ -129,6 +150,9 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
     }
     _loadedLanguage = effectiveLang;
     _loadedUseItn = useItn;
+    _loadedProvider = targetProvider;
+    _activeProvider = resp['activeProvider'] as String? ?? 'cpu';
+    _fallbackReason = resp['fallbackReason'] as String?;
   }
 
   @override
@@ -142,7 +166,20 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
     final audioDurationMs =
         (pcm16k.length * 1000) ~/ PcmUtils.targetSampleRate;
 
-    if (_loadedLanguage != effectiveLang || _loadedUseItn != useItn) {
+    // Skip sub-100ms buffers so empty tails don't waste an inference pass.
+    if (pcm16k.length < 1600) {
+      return TranscriptionResult(
+        text: '',
+        latencyMs: 0,
+        audioDurationMs: audioDurationMs,
+        detectedLanguage: effectiveLang,
+      );
+    }
+
+    final targetProvider = resolveProviderName(provider);
+    if (_loadedLanguage != effectiveLang ||
+        _loadedUseItn != useItn ||
+        _loadedProvider != targetProvider) {
       await warmup(language: effectiveLang, mode: mode);
     }
 
@@ -194,6 +231,29 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
     _responses = null;
   }
 
+  static sherpa.OfflineRecognizerConfig _buildConfig(
+    Map<String, dynamic> raw,
+    String providerName,
+  ) {
+    return sherpa.OfflineRecognizerConfig(
+      feat: const sherpa.FeatureConfig(sampleRate: 16000, featureDim: 128),
+      model: sherpa.OfflineModelConfig(
+        cohereTranscribe: sherpa.OfflineCohereTranscribeModelConfig(
+          encoder: raw['encoder'] as String,
+          decoder: raw['decoder'] as String,
+          language: raw['language'] as String,
+          usePunct: true,
+          useItn: raw['useItn'] as bool? ?? true,
+        ),
+        tokens: raw['tokens'] as String,
+        numThreads: raw['numThreads'] as int? ?? 4,
+        debug: false,
+        provider: providerName,
+      ),
+      decodingMethod: 'greedy_search',
+    );
+  }
+
   static void _workerEntry(SendPort readyPort) {
     final inbox = ReceivePort();
     readyPort.send(inbox.sendPort);
@@ -234,26 +294,28 @@ class OnDeviceSherpaEngine implements TranscriptionEngine {
           recognizer?.free();
           recognizer = null;
 
-          final config = sherpa.OfflineRecognizerConfig(
-            feat: const sherpa.FeatureConfig(sampleRate: 16000, featureDim: 128),
-            model: sherpa.OfflineModelConfig(
-              cohereTranscribe: sherpa.OfflineCohereTranscribeModelConfig(
-                encoder: raw['encoder'] as String,
-                decoder: raw['decoder'] as String,
-                language: raw['language'] as String,
-                usePunct: true,
-                useItn: raw['useItn'] as bool? ?? true,
-              ),
-              tokens: raw['tokens'] as String,
-              numThreads: raw['numThreads'] as int? ?? 4,
-              debug: false,
-              provider: 'cpu',
-            ),
-            decodingMethod: 'greedy_search',
-          );
+          final requestedProvider = raw['provider'] as String? ?? 'cpu';
+          var activeProvider = requestedProvider;
+          String? fallbackReason;
 
-          recognizer = sherpa.OfflineRecognizer(config);
-          replyPort?.send({'id': id, 'ok': true});
+          try {
+            recognizer = sherpa.OfflineRecognizer(
+              _buildConfig(raw, requestedProvider),
+            );
+          } catch (e) {
+            if (requestedProvider == 'cpu') rethrow;
+            activeProvider = 'cpu';
+            fallbackReason =
+                'Không khởi tạo được $requestedProvider ($e), đã tự chuyển về CPU (KleidiAI int4).';
+            recognizer = sherpa.OfflineRecognizer(_buildConfig(raw, 'cpu'));
+          }
+
+          replyPort?.send({
+            'id': id,
+            'ok': true,
+            'activeProvider': activeProvider,
+            'fallbackReason': fallbackReason,
+          });
         } catch (e) {
           replyPort?.send({
             'id': id,

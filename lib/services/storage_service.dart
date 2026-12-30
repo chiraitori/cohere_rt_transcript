@@ -20,6 +20,8 @@ class SettingsStorage {
   static const _kSelfHostedUrl = 'self_hosted_url';
   static const _kSelfHostedModel = 'self_hosted_model';
   static const _kNumThreads = 'num_threads';
+  static const _kAutoTuneThreads = 'auto_tune_threads';
+  static const _kOnDeviceProvider = 'on_device_provider';
   static const _kVadThreshold = 'vad_threshold';
   static const _kEndpointSilenceMs = 'endpoint_silence_ms';
   static const _kHopIntervalMs = 'hop_interval_ms';
@@ -52,6 +54,9 @@ class SettingsStorage {
       selfHostedModel:
           prefs.getString(_kSelfHostedModel) ?? 'cohere-transcribe-2.0-nano',
       numThreads: prefs.getInt(_kNumThreads) ?? 4,
+      autoTuneThreads: prefs.getBool(_kAutoTuneThreads) ?? true,
+      onDeviceProvider:
+          OnDeviceProvider.fromId(prefs.getString(_kOnDeviceProvider)),
       vadThreshold: prefs.getDouble(_kVadThreshold) ?? 0.018,
       endpointSilenceMs: prefs.getInt(_kEndpointSilenceMs) ?? 750,
       hopIntervalMs: prefs.getInt(_kHopIntervalMs) ?? 1200,
@@ -74,6 +79,8 @@ class SettingsStorage {
     await prefs.setString(_kSelfHostedUrl, settings.selfHostedBaseUrl);
     await prefs.setString(_kSelfHostedModel, settings.selfHostedModel);
     await prefs.setInt(_kNumThreads, settings.numThreads);
+    await prefs.setBool(_kAutoTuneThreads, settings.autoTuneThreads);
+    await prefs.setString(_kOnDeviceProvider, settings.onDeviceProvider.id);
     await prefs.setDouble(_kVadThreshold, settings.vadThreshold);
     await prefs.setInt(_kEndpointSilenceMs, settings.endpointSilenceMs);
     await prefs.setInt(_kHopIntervalMs, settings.hopIntervalMs);

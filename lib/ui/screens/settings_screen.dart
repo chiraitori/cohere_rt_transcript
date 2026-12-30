@@ -285,18 +285,116 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                       const Divider(height: 24),
-                      _SliderRow(
-                        label: 'Số luồng CPU',
-                        valueLabel: '${settings.numThreads} luồng',
-                        value: settings.numThreads.toDouble(),
-                        min: 1,
-                        max: 8,
-                        divisions: 7,
-                        onChanged: (v) => ctrl.updateSettings(
-                          settings.copyWith(numThreads: v.round()),
-                        ),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.speed_rounded,
+                            size: 16,
+                            color: ctrl.deviceInfo.isQualcomm
+                                ? AppTheme.mintAccent
+                                : scheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              ctrl.deviceInfo.displayLabel,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _StatusPill(
+                            text: ctrl.activeRuntimeSummary,
+                            color: ctrl.deviceInfo.isQualcomm
+                                ? AppTheme.mintAccent
+                                : scheme.primary,
+                          ),
+                          if (ctrl.providerFallbackNote != null)
+                            Text(
+                              ctrl.providerFallbackNote!,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: AppTheme.amberWarn,
+                                    fontSize: 11.5,
+                                  ),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Tự tối ưu luồng CPU'),
+                        subtitle: Text(
+                          'Chạy trên nhân hiệu năng (${ctrl.deviceInfo.recommendedThreads} luồng) để tránh nghẽn ở nhân tiết kiệm điện trên Snapdragon / big.LITTLE.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        value: settings.autoTuneThreads,
+                        onChanged: (v) => ctrl.updateSettings(
+                          settings.copyWith(autoTuneThreads: v),
+                        ),
+                      ),
+                      if (!settings.autoTuneThreads) ...[
+                        _SliderRow(
+                          label: 'Số luồng CPU thủ công',
+                          valueLabel: '${settings.numThreads} luồng',
+                          value: settings.numThreads.toDouble(),
+                          min: 1,
+                          max: 8,
+                          divisions: 7,
+                          onChanged: (v) => ctrl.updateSettings(
+                            settings.copyWith(numThreads: v.round()),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<OnDeviceProvider>(
+                        isExpanded: true,
+                        initialValue: settings.onDeviceProvider,
+                        decoration: const InputDecoration(
+                          labelText: 'Bộ tăng tốc suy luận (Execution Provider)',
+                        ),
+                        items: OnDeviceProvider.values
+                            .map(
+                              (prov) => DropdownMenuItem(
+                                value: prov,
+                                child: Text(
+                                  '${prov.label} — ${prov.description}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: ctrl.phase == LiveRecordingPhase.idle
+                            ? (prov) {
+                                if (prov != null) {
+                                  ctrl.updateSettings(
+                                    settings.copyWith(onDeviceProvider: prov),
+                                  );
+                                }
+                              }
+                            : null,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Bản sherpa-onnx 2.0.4 tích hợp nhân Arm KleidiAI NEON DotProd/I8MM tăng tốc int4 trực tiếp trên CPU Qualcomm. NNAPI có thể tự lùi về CPU tùy driver; Hexagon NPU (QNN HTP) chưa có gói context binary cho model này.',
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(fontSize: 11.5),
+                      ),
+                      const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
                         isExpanded: true,
                         initialValue: settings.onDeviceFallbackLanguage,
@@ -504,7 +602,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Lưu tệp ghi âm (.wav)'),
                         subtitle: const Text(
-                          'Ghi âm 16 kHz mono song song khi transcribe (~1.9 MB/phút). Phát lại & xuất WAV trong Lịch sử.',
+                          'Ghi âm 16 kHz mono song song khi transcribe (~1.9 MB/phút). Nghe lại ngay sau khi dừng hoặc xuất WAV trong Lịch sử.',
                         ),
                         value: settings.saveAudioRecording,
                         onChanged: (v) => ctrl.updateSettings(

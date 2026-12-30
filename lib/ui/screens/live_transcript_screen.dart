@@ -1,12 +1,15 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/export/transcript_formatter.dart';
 import '../../models/app_models.dart';
 import '../../services/live_transcription_controller.dart';
 import '../../services/model_download_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/audio_player_card.dart';
 import '../widgets/live_waveform.dart';
+import 'session_detail_screen.dart';
 
 /// Primary real-time transcription screen with live waveform, LocalAgreement-2
 /// streaming text, engine switcher, and tactile record/stop dock.
@@ -29,6 +32,8 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
   final ScrollController _scrollController = ScrollController();
   late final AnimationController _pulseController;
   bool _autoScroll = true;
+  bool _userDragging = false;
+  String _lastContentSignature = '';
 
   @override
   void initState() {
@@ -50,23 +55,50 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
-    final distanceFromBottom =
-        _scrollController.position.maxScrollExtent - _scrollController.offset;
-    final shouldFollow = distanceFromBottom < 80;
-    if (shouldFollow != _autoScroll) {
-      setState(() => _autoScroll = shouldFollow);
+    final pos = _scrollController.position;
+    final distanceFromBottom = pos.maxScrollExtent - pos.pixels;
+    if (!_userDragging && distanceFromBottom < 36 && !_autoScroll) {
+      setState(() => _autoScroll = true);
     }
   }
 
-  void _scrollToBottom() {
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _userDragging = true;
+    } else if (notification is UserScrollNotification) {
+      // ScrollDirection.forward means user is scrolling back toward earlier text.
+      if (notification.direction == ScrollDirection.forward && _autoScroll) {
+        setState(() => _autoScroll = false);
+      }
+    } else if (notification is ScrollEndNotification) {
+      _userDragging = false;
+      final distanceFromBottom =
+          notification.metrics.maxScrollExtent - notification.metrics.pixels;
+      if (distanceFromBottom < 36 && !_autoScroll) {
+        setState(() => _autoScroll = true);
+      }
+    }
+    return false;
+  }
+
+  void _scrollToBottom({bool force = false}) {
     if (!_scrollController.hasClients) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
+      if (!force && (_userDragging || !_autoScroll)) return;
+      final target = _scrollController.position.maxScrollExtent;
+      final delta = (target - _scrollController.offset).abs();
+      if (delta < 2) return;
+      if (force || delta > 600) {
+        _scrollController.jumpTo(target);
+      } else {
+        _scrollController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      }
     });
   }
 
@@ -235,8 +267,15 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
         final hasContent = ctrl.segments.isNotEmpty ||
             ctrl.liveCommitted.isNotEmpty ||
             ctrl.livePartial.isNotEmpty;
-        if (_autoScroll && hasContent) {
-          _scrollToBottom();
+        final contentSignature =
+            '${ctrl.segments.length}|${ctrl.liveCommitted.length}|${ctrl.livePartial.length}';
+        if (contentSignature != _lastContentSignature) {
+          _lastContentSignature = contentSignature;
+          if (!hasContent) {
+            _autoScroll = true;
+          } else if (_autoScroll && !_userDragging) {
+            _scrollToBottom();
+          }
         }
 
         final isListening = ctrl.phase == LiveRecordingPhase.listening;
@@ -252,6 +291,9 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
             SupportedLanguage.fromCode(ctrl.settings.languageCode);
         final effectiveLang =
             SupportedLanguage.fromCode(ctrl.settings.effectiveLanguageCode);
+        final showInstantPlayer = ctrl.phase == LiveRecordingPhase.idle &&
+            ctrl.activeAudioPath != null &&
+            ctrl.activeAudioPath!.isNotEmpty;
 
         return Scaffold(
           appBar: AppBar(
@@ -375,40 +417,47 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
                   child: Stack(
                     children: [
                       hasContent
-                          ? ListView.builder(
-                              controller: _scrollController,
-                              padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
-                              itemCount: ctrl.segments.length +
-                                  ((ctrl.liveCommitted.isNotEmpty ||
-                                          ctrl.livePartial.isNotEmpty)
-                                      ? 1
-                                      : 0),
-                              itemBuilder: (context, idx) {
-                                if (idx < ctrl.segments.length) {
-                                  final seg = ctrl.segments[idx];
-                                  return _SegmentTile(
-                                    segment: seg,
-                                    onTap: () {
-                                      Clipboard.setData(
-                                        ClipboardData(text: seg.text),
-                                      );
-                                      HapticFeedback.selectionClick();
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Đã sao chép đoạn này.'),
-                                          duration: Duration(seconds: 1),
-                                        ),
-                                      );
-                                    },
+                          ? NotificationListener<ScrollNotification>(
+                              onNotification: _handleScrollNotification,
+                              child: ListView.builder(
+                                controller: _scrollController,
+                                physics:
+                                    const AlwaysScrollableScrollPhysics(),
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                                itemCount: ctrl.segments.length +
+                                    ((ctrl.liveCommitted.isNotEmpty ||
+                                            ctrl.livePartial.isNotEmpty)
+                                        ? 1
+                                        : 0),
+                                itemBuilder: (context, idx) {
+                                  if (idx < ctrl.segments.length) {
+                                    final seg = ctrl.segments[idx];
+                                    return _SegmentTile(
+                                      segment: seg,
+                                      onTap: () {
+                                        Clipboard.setData(
+                                          ClipboardData(text: seg.text),
+                                        );
+                                        HapticFeedback.selectionClick();
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content:
+                                                Text('Đã sao chép đoạn này.'),
+                                            duration: Duration(seconds: 1),
+                                          ),
+                                        );
+                                      },
+                                    );
+                                  }
+                                  return _LiveHypothesisCard(
+                                    committed: ctrl.liveCommitted,
+                                    partial: ctrl.livePartial,
+                                    pulseAnimation: _pulseController,
                                   );
-                                }
-                                return _LiveHypothesisCard(
-                                  committed: ctrl.liveCommitted,
-                                  partial: ctrl.livePartial,
-                                  pulseAnimation: _pulseController,
-                                );
-                              },
+                                },
+                              ),
                             )
                           : _EmptyCanvas(
                               phase: ctrl.phase,
@@ -422,7 +471,7 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
                           child: FilledButton.tonalIcon(
                             onPressed: () {
                               setState(() => _autoScroll = true);
-                              _scrollToBottom();
+                              _scrollToBottom(force: true);
                             },
                             icon: const Icon(Icons.arrow_downward_rounded,
                                 size: 18),
@@ -432,6 +481,30 @@ class _LiveTranscriptScreenState extends State<LiveTranscriptScreen>
                     ],
                   ),
                 ),
+
+                // Immediate audio playback card right after stopping recording
+                if (showInstantPlayer)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                    child: AudioPlayerCard(
+                      audioPath: ctrl.activeAudioPath!,
+                      fallbackDurationMs: ctrl.elapsedMs,
+                      compact: true,
+                      label: 'Nghe lại bản ghi vừa xong',
+                      onOpenDetail: ctrl.lastSavedSessionId != null
+                          ? () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => SessionDetailScreen(
+                                    controller: ctrl,
+                                    sessionId: ctrl.lastSavedSessionId!,
+                                  ),
+                                ),
+                              );
+                            }
+                          : null,
+                    ),
+                  ),
 
                 // Bottom tactile recording dock
                 _RecordingDock(
@@ -1056,13 +1129,16 @@ class _RecordingDock extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(
-                TranscriptFormatter.formatDuration(controller.elapsedMs),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: isListening ? scheme.primary : scheme.onSurface,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+              ValueListenableBuilder<int>(
+                valueListenable: controller.elapsedMsNotifier,
+                builder: (context, elapsedMs, _) => Text(
+                  TranscriptFormatter.formatDuration(elapsedMs),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: isListening ? scheme.primary : scheme.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(

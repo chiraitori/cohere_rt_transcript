@@ -9,9 +9,11 @@ import 'package:cohere_rt_transcript/core/audio/vad_segmenter.dart';
 import 'package:cohere_rt_transcript/core/audio/wav_file_writer.dart';
 import 'package:cohere_rt_transcript/core/export/transcript_formatter.dart';
 import 'package:cohere_rt_transcript/engines/cohere_api_engine.dart';
+import 'package:cohere_rt_transcript/engines/on_device_sherpa_engine.dart';
 import 'package:cohere_rt_transcript/engines/openai_compatible_engine.dart';
 import 'package:cohere_rt_transcript/engines/transcription_engine.dart';
 import 'package:cohere_rt_transcript/models/app_models.dart';
+import 'package:cohere_rt_transcript/services/hyper_island_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -301,6 +303,81 @@ void main() {
       );
       expect(s2.effectiveLanguageCode, 'auto');
       expect(s2.effectiveHopIntervalMs, 3200);
+    });
+
+    test('DevicePerformanceInfo recommends optimal Snapdragon threads', () {
+      // Snapdragon 8 Gen 2/3 (1+3+4 / 1+5+2) -> cap at 4 perf cores to avoid E-core stalls
+      expect(
+        DevicePerformanceInfo.recommendThreads(
+          totalCores: 8,
+          performanceCores: 4,
+          maxFreqMhz: 3200,
+        ),
+        4,
+      );
+      // Snapdragon 8 Elite (Oryon 2+6, high-clock performance cluster)
+      expect(
+        DevicePerformanceInfo.recommendThreads(
+          totalCores: 8,
+          performanceCores: 6,
+          maxFreqMhz: 4320,
+        ),
+        6,
+      );
+      // Mid-range 2+6 big.LITTLE
+      expect(
+        DevicePerformanceInfo.recommendThreads(
+          totalCores: 8,
+          performanceCores: 2,
+          maxFreqMhz: 2400,
+        ),
+        2,
+      );
+
+      final parsed = DevicePerformanceInfo.fromMap({
+        'socManufacturer': 'QTI',
+        'socModel': 'SM8650',
+        'isQualcomm': true,
+        'totalCores': 8,
+        'performanceCores': 5,
+        'maxFreqMhz': 3300,
+        'hasDotProd': true,
+        'hasI8mm': true,
+        'supportsNnapi': true,
+      });
+      expect(parsed.isQualcomm, isTrue);
+      expect(parsed.recommendedThreads, 4);
+      expect(parsed.displayLabel, contains('Qualcomm Snapdragon SM8650'));
+      expect(parsed.displayLabel, contains('DotProd+I8MM'));
+    });
+
+    test('OnDeviceSherpaEngine resolves execution providers and copyWith works',
+        () {
+      expect(
+        OnDeviceSherpaEngine.resolveProviderName(OnDeviceProvider.auto),
+        'cpu',
+      );
+      expect(
+        OnDeviceSherpaEngine.resolveProviderName(OnDeviceProvider.cpu),
+        'cpu',
+      );
+      expect(
+        OnDeviceSherpaEngine.resolveProviderName(OnDeviceProvider.nnapi),
+        'nnapi',
+      );
+
+      const base = AppSettings();
+      expect(base.autoTuneThreads, isTrue);
+      expect(base.onDeviceProvider, OnDeviceProvider.auto);
+
+      final updated = base.copyWith(
+        autoTuneThreads: false,
+        onDeviceProvider: OnDeviceProvider.nnapi,
+        numThreads: 6,
+      );
+      expect(updated.autoTuneThreads, isFalse);
+      expect(updated.onDeviceProvider, OnDeviceProvider.nnapi);
+      expect(updated.numThreads, 6);
     });
   });
 }

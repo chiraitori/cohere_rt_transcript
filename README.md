@@ -17,17 +17,20 @@ Vì `cohere-transcribe-2.0-nano` gốc là mô hình offline ASR (giới hạn ~
 
 ## Tính năng chính
 
-- **Vừa ghi âm vừa transcribe**: stream PCM 16 kHz mono thẳng ra tệp `.wav` (~1.9 MB/phút) song song với VAD/ASR, tự lưu kèm transcript trong SQLite v2; hỗ trợ **phát lại (tua)** và xuất `.wav` / `.txt` / `.srt`.
+- **Vừa ghi âm vừa transcribe & nghe lại ngay**: stream PCM 16 kHz mono thẳng ra tệp `.wav` (~1.9 MB/phút) song song với VAD/ASR, hiện **trình phát âm thanh ngay trên màn hình ghi âm** sau khi dừng (tua, chỉnh tốc độ `1×`–`2×`, nút **Xuất** `.wav`/`.txt`/`.srt`) và tự lưu kèm trong SQLite v2.
+- **Cuộn tự do khi đang ghi âm**: đồng hồ chạy bằng `ValueNotifier` riêng (không rebuild danh sách 5 lần/giây); tự ngắt auto-scroll ngay khi bạn kéo lên đọc lại và hiện nút **Cuộn xuống**.
+- **Tối ưu Qualcomm Snapdragon (KleidiAI int4)**: tự nhận diện SoC Qualcomm & topology nhân big.LITTLE / Oryon để chọn số luồng chỉ trên nhân hiệu năng (tránh nghẽn Barrier trên nhân tiết kiệm điện), sử dụng nhân **Arm KleidiAI NEON DotProd/I8MM** tích hợp sẵn trong `libonnxruntime.so`, kèm adaptive hop và tùy chọn **NNAPI (thử nghiệm)** tự lùi về CPU nếu driver không hỗ trợ.
 - **Xiaomi Hyper Island (HyperOS 4 / Android 16–17 Live Updates)**: dùng Foreground Microphone Service + AOSP **Promoted Ongoing Notification** (`setRequestPromotedOngoing` + `setShortCriticalText`), hiển thị trực tiếp đồng hồ, phụ đề mới nhất và nút **Dừng** trên Hyper Island mà **không cần root hay APP_ID whitelist của Xiaomi**.
 - **Ghi âm trực tiếp**: chọn nhanh engine, 14 ngôn ngữ + `Auto`, chế độ `Clean` (lọc từ đệm) / `Verbatim`, hiển thị waveform thời gian thực, đồng hồ, số từ, độ trễ (ms) & RTF.
 - **Lịch sử cục bộ (SQLite)**: tự động lưu mọi phiên sau khi dừng ghi âm, tìm kiếm theo tiêu đề hoặc nội dung, vuốt xóa có **Hoàn tác** (giữ nguyên tệp `.wav` nếu bấm Hoàn tác).
 - **Chi tiết & Xuất tệp**: phát lại ghi âm, đổi tên, sao chép từng đoạn hoặc toàn bộ, chia sẻ tệp `.txt`, `.srt` và `.wav`.
-- **Cài đặt**: quản lý tải/xóa model On-device, bật/tắt lưu `.wav`, kiểm tra & mở quyền **Hyper Island / Live Updates**, số luồng CPU, API keys, chỉnh VAD/hop và giao diện Tối / Sáng / Hệ thống.
+- **Cài đặt**: quản lý tải/xóa model On-device, bật/tắt tự tối ưu luồng CPU & chọn provider (`Tự động` / `CPU` / `NNAPI`), bật/tắt lưu `.wav`, kiểm tra & mở quyền **Hyper Island / Live Updates**, API keys, chỉnh VAD/hop và giao diện Tối / Sáng / Hệ thống.
 
 ## Lưu ý
 
 - Trên **On-device (`sherpa-onnx`)**, bản export ONNX hiện yêu cầu mã ngôn ngữ cụ thể (chưa hỗ trợ `auto`). Khi người dùng chọn `Tự động`, app sẽ dùng **ngôn ngữ dự phòng** (mặc định Tiếng Việt `vi`).
 - Với **tiếng Trung (`zh`) và tiếng Nhật (`ja`)**, văn bản được giữ ở vùng nháp cho đến khi kết thúc câu vì không phân tách từ bằng khoảng trắng.
+- **Qualcomm Hexagon NPU (QNN HTP)**: bản `sherpa_onnx_android_arm64-2.0.4` prebuilt hiện chỉ đóng gói CPU KleidiAI int4 + NNAPI (chưa bật `-DSHERPA_ONNX_ENABLE_QNN=ON` và chưa có context binary QNN `.bin` biên dịch sẵn cho `cohere-transcribe-2.0-nano`).
 - Bản build iOS cần chạy `pod install` và biên dịch/ký chứng chỉ bằng **Xcode trên macOS**.
 
 ## Chạy & Kiểm thử
