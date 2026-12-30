@@ -1,0 +1,646 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
+import 'package:uuid/uuid.dart';
+
+import '../core/audio/local_agreement.dart';
+import '../core/audio/pcm_utils.dart';
+import '../core/audio/vad_segmenter.dart';
+import '../engines/cohere_api_engine.dart';
+import '../engines/on_device_sherpa_engine.dart';
+import '../engines/openai_compatible_engine.dart';
+import '../engines/transcription_engine.dart';
+import '../models/app_models.dart';
+import 'model_download_service.dart';
+import 'storage_service.dart';
+
+enum LiveRecordingPhase { idle, warmingUp, listening, finalizing }
+
+/// Central app controller coordinating settings, local history, model status,
+/// audio capture, VAD sliding-window decoding, and LocalAgreement-2 stabilization.
+class AppController extends ChangeNotifier {
+  AppController({
+    SettingsStorage? settingsStorage,
+    HistoryDatabase? historyDatabase,
+    ModelDownloadService? modelDownloads,
+  })  : _settingsStorage = settingsStorage ?? SettingsStorage(),
+        _historyDb = historyDatabase ?? HistoryDatabase(),
+        modelDownloads = modelDownloads ?? ModelDownloadService() {
+    this.modelDownloads.addListener(_onModelDownloadChanged);
+  }
+
+  final SettingsStorage _settingsStorage;
+  final HistoryDatabase _historyDb;
+  final ModelDownloadService modelDownloads;
+  final AudioRecorder _recorder = AudioRecorder();
+  final Uuid _uuid = const Uuid();
+
+  final PcmByteAccumulator _pcmAccumulator = PcmByteAccumulator();
+  final VadSegmenter _vad = VadSegmenter();
+  final LocalAgreementTracker _agreement = LocalAgreementTracker();
+
+  /// Smooth waveform bars (36 normalized values in `[0.04, 1.0]`).
+  final ValueNotifier<List<double>> waveformLevels =
+      ValueNotifier<List<double>>(List<double>.filled(36, 0.06));
+
+  AppSettings _settings = const AppSettings();
+  AppSettings get settings => _settings;
+
+  String _cohereApiKey = '';
+  String get cohereApiKey => _cohereApiKey;
+
+  String _selfHostedApiKey = '';
+  String get selfHostedApiKey => _selfHostedApiKey;
+
+  List<TranscriptSession> _history = [];
+  List<TranscriptSession> get history => _history;
+
+  String _historyQuery = '';
+  String get historyQuery => _historyQuery;
+
+  LiveRecordingPhase _phase = LiveRecordingPhase.idle;
+  LiveRecordingPhase get phase => _phase;
+
+  final List<TranscriptSegment> _segments = [];
+  List<TranscriptSegment> get segments => List.unmodifiable(_segments);
+
+  /// Live text inside the active utterance: committed prefix + unstable tail.
+  String _liveCommitted = '';
+  String get liveCommitted => _liveCommitted;
+
+  String _livePartial = '';
+  String get livePartial => _livePartial;
+
+  bool _isSpeaking = false;
+  bool get isSpeaking => _isSpeaking;
+
+  int _elapsedMs = 0;
+  int get elapsedMs => _elapsedMs;
+
+  int? _lastLatencyMs;
+  int? get lastLatencyMs => _lastLatencyMs;
+
+  double? _lastRtf;
+  double? get lastRtf => _lastRtf;
+
+  String? _statusError;
+  String? get statusError => _statusError;
+
+  String? _lastSavedSessionId;
+  String? get lastSavedSessionId => _lastSavedSessionId;
+
+  bool _initialized = false;
+  bool get initialized => _initialized;
+
+  TranscriptionEngine? _activeEngine;
+  StreamSubscription<Uint8List>? _audioSub;
+  Timer? _elapsedTimer;
+  DateTime? _sessionStartTime;
+  int _activeUtteranceStartMs = 0;
+  int _activeUtteranceEndMs = 0;
+
+  // Decode queue ensures strictly single in-flight inference while coalescing
+  // stale partial snapshots and preserving every final utterance flush.
+  bool _decodeWorkerRunning = false;
+  VadSpeechEvent? _pendingPartialEvent;
+  final List<VadSpeechEvent> _pendingFinalEvents = [];
+  Completer<void>? _drainCompleter;
+
+  bool get isEngineReady {
+    switch (_settings.engineType) {
+      case TranscriptionEngineType.onDevice:
+        return modelDownloads.state.isReady;
+      case TranscriptionEngineType.cohereApi:
+        return _cohereApiKey.trim().isNotEmpty;
+      case TranscriptionEngineType.selfHosted:
+        return _settings.selfHostedBaseUrl.trim().isNotEmpty;
+    }
+  }
+
+  String get fullLiveText {
+    final parts = <String>[
+      ..._segments.map((s) => s.text.trim()).where((t) => t.isNotEmpty),
+    ];
+    final activeCombined = _joinNonEmpty([_liveCommitted, _livePartial]);
+    if (activeCombined.isNotEmpty) {
+      parts.add(activeCombined);
+    }
+    return parts.join('\n');
+  }
+
+  int get liveWordCount {
+    final text = fullLiveText.trim();
+    if (text.isEmpty) return 0;
+    return text.split(RegExp(r'\s+')).length;
+  }
+
+  Future<void> initialize() async {
+    if (_initialized) return;
+    _settings = await _settingsStorage.loadSettings();
+    _cohereApiKey = await _settingsStorage.loadCohereApiKey();
+    _selfHostedApiKey = await _settingsStorage.loadSelfHostedApiKey();
+    _syncVadConfig();
+    await Future.wait([
+      modelDownloads.checkInstalledStatus(),
+      refreshHistory(),
+    ]);
+    _initialized = true;
+    notifyListeners();
+  }
+
+  void _onModelDownloadChanged() {
+    notifyListeners();
+  }
+
+  Future<void> updateSettings(AppSettings next) async {
+    final engineChanged = next.engineType != _settings.engineType ||
+        next.numThreads != _settings.numThreads ||
+        next.cohereModel != _settings.cohereModel ||
+        next.selfHostedBaseUrl != _settings.selfHostedBaseUrl ||
+        next.selfHostedModel != _settings.selfHostedModel;
+
+    _settings = next;
+    _syncVadConfig();
+    await _settingsStorage.saveSettings(next);
+
+    if (engineChanged && _phase == LiveRecordingPhase.idle) {
+      await _disposeActiveEngine();
+    }
+    notifyListeners();
+  }
+
+  Future<void> saveCohereApiKey(String key) async {
+    _cohereApiKey = key.trim();
+    await _settingsStorage.saveCohereApiKey(_cohereApiKey);
+    if (_settings.engineType == TranscriptionEngineType.cohereApi &&
+        _phase == LiveRecordingPhase.idle) {
+      await _disposeActiveEngine();
+    }
+    notifyListeners();
+  }
+
+  Future<void> saveSelfHostedApiKey(String key) async {
+    _selfHostedApiKey = key.trim();
+    await _settingsStorage.saveSelfHostedApiKey(_selfHostedApiKey);
+    if (_settings.engineType == TranscriptionEngineType.selfHosted &&
+        _phase == LiveRecordingPhase.idle) {
+      await _disposeActiveEngine();
+    }
+    notifyListeners();
+  }
+
+  Future<String> testSelfHostedConnection(String url, String apiKey) async {
+    final tempEngine = OpenAiCompatibleEngine(
+      baseUrl: url,
+      apiKey: apiKey,
+      model: _settings.selfHostedModel,
+    );
+    try {
+      return await tempEngine.testConnection();
+    } finally {
+      await tempEngine.dispose();
+    }
+  }
+
+  void clearError() {
+    _statusError = null;
+    notifyListeners();
+  }
+
+  void startNewSessionView() {
+    if (_phase != LiveRecordingPhase.idle) return;
+    _segments.clear();
+    _liveCommitted = '';
+    _livePartial = '';
+    _elapsedMs = 0;
+    _lastLatencyMs = null;
+    _lastRtf = null;
+    _lastSavedSessionId = null;
+    _statusError = null;
+    waveformLevels.value = List<double>.filled(36, 0.06);
+    notifyListeners();
+  }
+
+  Future<void> toggleRecording() async {
+    if (_phase == LiveRecordingPhase.listening) {
+      await stopRecording();
+    } else if (_phase == LiveRecordingPhase.idle) {
+      await startRecording();
+    }
+  }
+
+  Future<void> startRecording() async {
+    if (_phase != LiveRecordingPhase.idle) return;
+    _statusError = null;
+
+    if (!isEngineReady) {
+      _statusError = switch (_settings.engineType) {
+        TranscriptionEngineType.onDevice =>
+          'Bạn chưa tải model On-device (~480 MB). Nhấn "Tải model" hoặc chuyển sang Cohere API.',
+        TranscriptionEngineType.cohereApi =>
+          'Bạn chưa nhập Cohere API key trong Cài đặt.',
+        TranscriptionEngineType.selfHosted =>
+          'Bạn chưa cấu hình URL server tự host trong Cài đặt.',
+      };
+      notifyListeners();
+      return;
+    }
+
+    final micStatus = await Permission.microphone.request();
+    if (!micStatus.isGranted) {
+      _statusError = micStatus.isPermanentlyDenied
+          ? 'Quyền micro bị từ chối vĩnh viễn. Vui lòng bật lại trong Cài đặt hệ thống.'
+          : 'Cần cấp quyền micro để bắt đầu ghi âm thời gian thực.';
+      notifyListeners();
+      return;
+    }
+
+    _phase = LiveRecordingPhase.warmingUp;
+    _segments.clear();
+    _liveCommitted = '';
+    _livePartial = '';
+    _elapsedMs = 0;
+    _lastSavedSessionId = null;
+    _pcmAccumulator.reset();
+    _vad.reset();
+    _agreement.reset();
+    _syncVadConfig();
+    notifyListeners();
+
+    try {
+      final engine = await _ensureActiveEngine();
+      if (engine is OnDeviceSherpaEngine) {
+        await engine.warmup(
+          language: _settings.effectiveLanguageCode,
+          mode: _settings.transcriptMode,
+        );
+      }
+
+      const config = RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: PcmUtils.targetSampleRate,
+        numChannels: 1,
+        autoGain: true,
+        echoCancel: true,
+        noiseSuppress: true,
+      );
+
+      final stream = await _recorder.startStream(config);
+      _sessionStartTime = DateTime.now();
+      _phase = LiveRecordingPhase.listening;
+
+      _elapsedTimer?.cancel();
+      _elapsedTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+        if (_sessionStartTime != null && _phase == LiveRecordingPhase.listening) {
+          _elapsedMs = DateTime.now().difference(_sessionStartTime!).inMilliseconds;
+          notifyListeners();
+        }
+      });
+
+      _audioSub = stream.listen(
+        _onPcmChunk,
+        onError: (Object error) {
+          _statusError = 'Lỗi luồng micro: $error';
+          stopRecording();
+        },
+      );
+      notifyListeners();
+    } catch (e) {
+      _phase = LiveRecordingPhase.idle;
+      _statusError = 'Không thể bắt đầu phiên âm: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopRecording() async {
+    if (_phase != LiveRecordingPhase.listening &&
+        _phase != LiveRecordingPhase.warmingUp) {
+      return;
+    }
+
+    _phase = LiveRecordingPhase.finalizing;
+    _elapsedTimer?.cancel();
+    _elapsedTimer = null;
+    if (_sessionStartTime != null) {
+      _elapsedMs = DateTime.now().difference(_sessionStartTime!).inMilliseconds;
+    }
+    notifyListeners();
+
+    await _audioSub?.cancel();
+    _audioSub = null;
+    try {
+      if (await _recorder.isRecording()) {
+        await _recorder.stop();
+      }
+    } catch (_) {}
+
+    _isSpeaking = false;
+    waveformLevels.value = List<double>.filled(36, 0.06);
+
+    final tailEvent = _vad.flush();
+    _pendingPartialEvent = null;
+    if (tailEvent != null) {
+      _enqueueEvent(tailEvent);
+    }
+
+    // Wait for queued final decodes to finish so no trailing sentence is lost.
+    if (_decodeWorkerRunning || _pendingFinalEvents.isNotEmpty) {
+      _drainCompleter ??= Completer<void>();
+      await _drainCompleter!.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () {},
+      );
+      _drainCompleter = null;
+    }
+
+    // Promote any remaining active hypothesis text if final pass was skipped.
+    final leftover = _joinNonEmpty([_liveCommitted, _livePartial]);
+    if (leftover.isNotEmpty) {
+      _segments.add(
+        TranscriptSegment(
+          id: _uuid.v4(),
+          text: leftover,
+          startMs: _activeUtteranceStartMs,
+          endMs: math.max(_activeUtteranceEndMs, _elapsedMs),
+          isFinal: true,
+          language: _settings.effectiveLanguageCode,
+          latencyMs: _lastLatencyMs,
+        ),
+      );
+      _liveCommitted = '';
+      _livePartial = '';
+    }
+
+    await _autoSaveCurrentSession();
+
+    _phase = LiveRecordingPhase.idle;
+    notifyListeners();
+  }
+
+  Future<void> saveCurrentSessionManually() async {
+    if (_segments.isEmpty) return;
+    await _autoSaveCurrentSession();
+    notifyListeners();
+  }
+
+  Future<void> _autoSaveCurrentSession() async {
+    final text = _segments.map((s) => s.text.trim()).where((t) => t.isNotEmpty).join('\n');
+    if (text.isEmpty) return;
+
+    final now = _sessionStartTime ?? DateTime.now();
+    final title = _deriveSessionTitle(text, now);
+    final sessionId = _lastSavedSessionId ?? _uuid.v4();
+    _lastSavedSessionId = sessionId;
+
+    final session = TranscriptSession(
+      id: sessionId,
+      title: title,
+      createdAt: now,
+      durationMs: _elapsedMs,
+      engineType: _settings.engineType,
+      modelName: _settings.activeModelName,
+      language: _settings.effectiveLanguageCode,
+      transcriptMode: _settings.transcriptMode,
+      fullText: text,
+      segments: List<TranscriptSegment>.from(_segments),
+    );
+
+    await _historyDb.upsertSession(session);
+    await refreshHistory();
+  }
+
+  String _deriveSessionTitle(String fullText, DateTime createdAt) {
+    final firstLine = fullText.split('\n').first.trim();
+    if (firstLine.isNotEmpty) {
+      final words = firstLine.split(RegExp(r'\s+'));
+      final snippet = words.take(7).join(' ');
+      return words.length > 7 ? '$snippet…' : snippet;
+    }
+    return 'Phiên ghi âm ${DateFormat('dd/MM HH:mm').format(createdAt)}';
+  }
+
+  void _onPcmChunk(Uint8List chunk) {
+    final samples = _pcmAccumulator.push(chunk);
+    if (samples.isEmpty) return;
+
+    final rms = PcmUtils.computeRms(samples);
+    _pushWaveformLevel(rms);
+
+    final events = _vad.push(samples);
+    if (_vad.isSpeaking != _isSpeaking) {
+      _isSpeaking = _vad.isSpeaking;
+      notifyListeners();
+    }
+
+    for (final event in events) {
+      _enqueueEvent(event);
+    }
+  }
+
+  void _pushWaveformLevel(double rms) {
+    // Map RMS (~0.0 .. 0.25) to visually expressive bar height [0.06, 1.0].
+    final normalized = (math.sqrt((rms * 6.5).clamp(0.0, 1.0))).clamp(0.06, 1.0);
+    final current = List<double>.from(waveformLevels.value);
+    current.removeAt(0);
+    current.add(normalized);
+    waveformLevels.value = current;
+  }
+
+  void _enqueueEvent(VadSpeechEvent event) {
+    if (event.kind == VadEventKind.finalUtterance) {
+      _pendingPartialEvent = null;
+      _pendingFinalEvents.add(event);
+    } else {
+      // Coalesce partial windows so inference never backs up.
+      _pendingPartialEvent = event;
+    }
+    if (!_decodeWorkerRunning) {
+      unawaited(_processDecodeQueue());
+    }
+  }
+
+  Future<void> _processDecodeQueue() async {
+    _decodeWorkerRunning = true;
+    try {
+      while (_pendingFinalEvents.isNotEmpty || _pendingPartialEvent != null) {
+        final VadSpeechEvent event;
+        if (_pendingFinalEvents.isNotEmpty) {
+          event = _pendingFinalEvents.removeAt(0);
+        } else {
+          event = _pendingPartialEvent!;
+          _pendingPartialEvent = null;
+        }
+
+        await _decodeSingleEvent(event);
+      }
+    } finally {
+      _decodeWorkerRunning = false;
+      final completer = _drainCompleter;
+      if (completer != null && !completer.isCompleted) {
+        completer.complete();
+      }
+    }
+  }
+
+  Future<void> _decodeSingleEvent(VadSpeechEvent event) async {
+    final engine = _activeEngine;
+    if (engine == null) return;
+
+    final langCode = _settings.effectiveLanguageCode;
+    final langMeta = SupportedLanguage.fromCode(langCode);
+
+    try {
+      final result = await engine.transcribe(
+        event.samples,
+        language: langCode,
+        mode: _settings.transcriptMode,
+      );
+
+      _lastLatencyMs = result.latencyMs;
+      _lastRtf = result.rtf;
+      _activeUtteranceStartMs = event.startMs;
+      _activeUtteranceEndMs = event.endMs;
+
+      if (event.kind == VadEventKind.partialWindow) {
+        final update = _agreement.updatePartial(
+          utteranceIndex: event.utteranceIndex,
+          hypothesis: result.text,
+          isSpaceDelimited: langMeta.isSpaceDelimited,
+        );
+        _liveCommitted = update.committed;
+        _livePartial = update.partial;
+      } else {
+        final finalized = _agreement.finalize(
+          utteranceIndex: event.utteranceIndex,
+          hypothesis: result.text,
+        );
+        _liveCommitted = '';
+        _livePartial = '';
+        if (finalized.isNotEmpty) {
+          _segments.add(
+            TranscriptSegment(
+              id: _uuid.v4(),
+              text: finalized,
+              startMs: event.startMs,
+              endMs: event.endMs,
+              isFinal: true,
+              language: result.detectedLanguage ?? langCode,
+              latencyMs: result.latencyMs,
+            ),
+          );
+        }
+      }
+      _statusError = null;
+      notifyListeners();
+    } on EngineException catch (e) {
+      _statusError = e.message;
+      notifyListeners();
+    } catch (e) {
+      _statusError = 'Lỗi phiên âm: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<TranscriptionEngine> _ensureActiveEngine() async {
+    final existing = _activeEngine;
+    if (existing != null && existing.type == _settings.engineType) {
+      return existing;
+    }
+    await _disposeActiveEngine();
+
+    final TranscriptionEngine next;
+    switch (_settings.engineType) {
+      case TranscriptionEngineType.onDevice:
+        final paths = await modelDownloads.getReadyModelPaths();
+        if (paths == null) {
+          throw const EngineException(
+            'Không tìm thấy đủ 5 tệp model ONNX. Hãy tải lại trong Cài đặt.',
+          );
+        }
+        next = OnDeviceSherpaEngine(
+          modelPaths: paths,
+          numThreads: _settings.numThreads,
+        );
+      case TranscriptionEngineType.cohereApi:
+        next = CohereApiEngine(
+          apiKey: _cohereApiKey,
+          model: _settings.cohereModel,
+        );
+      case TranscriptionEngineType.selfHosted:
+        next = OpenAiCompatibleEngine(
+          baseUrl: _settings.selfHostedBaseUrl,
+          apiKey: _selfHostedApiKey,
+          model: _settings.selfHostedModel,
+        );
+    }
+
+    _activeEngine = next;
+    return next;
+  }
+
+  Future<void> _disposeActiveEngine() async {
+    final existing = _activeEngine;
+    _activeEngine = null;
+    if (existing != null) {
+      await existing.dispose();
+    }
+  }
+
+  void _syncVadConfig() {
+    _vad.updateConfig(
+      baseThreshold: _settings.vadThreshold,
+      endpointSilenceMs: _settings.endpointSilenceMs,
+      hopIntervalMs: _settings.effectiveHopIntervalMs,
+    );
+  }
+
+  Future<void> refreshHistory({String? query}) async {
+    if (query != null) {
+      _historyQuery = query;
+    }
+    _history = await _historyDb.listSessions(query: _historyQuery);
+    notifyListeners();
+  }
+
+  Future<TranscriptSession?> loadSessionDetail(String id) {
+    return _historyDb.getSessionWithSegments(id);
+  }
+
+  Future<void> renameSession(String id, String title) async {
+    if (title.trim().isEmpty) return;
+    await _historyDb.renameSession(id, title.trim());
+    await refreshHistory();
+  }
+
+  Future<void> deleteSession(String id) async {
+    await _historyDb.deleteSession(id);
+    await refreshHistory();
+  }
+
+  Future<void> restoreSession(TranscriptSession session) async {
+    await _historyDb.upsertSession(session);
+    await refreshHistory();
+  }
+
+  static String _joinNonEmpty(List<String> items) {
+    return items.map((e) => e.trim()).where((e) => e.isNotEmpty).join(' ');
+  }
+
+  @override
+  void dispose() {
+    modelDownloads.removeListener(_onModelDownloadChanged);
+    _elapsedTimer?.cancel();
+    _audioSub?.cancel();
+    _recorder.dispose();
+    unawaited(_disposeActiveEngine());
+    unawaited(_historyDb.close());
+    waveformLevels.dispose();
+    modelDownloads.dispose();
+    super.dispose();
+  }
+}
